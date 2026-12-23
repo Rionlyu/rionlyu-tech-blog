@@ -48,7 +48,9 @@ priv fn gzip_bytes(raw: [u8]) -> Vec<u8> {
 priv fn asset_names() -> Vec<str> {
     ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg",
      "blot.css", "blot.js", "roman.woff2", "italic.woff2", "tissue.wasm",
-     "marrow.webp", "muscle.webp", "veil.webp", "voices.mp3", "glass.mp3", "blot.jpg"]
+     "marrow.webp", "muscle.webp", "veil.webp", "voices.mp3", "glass.mp3", "blot.jpg",
+     "pierogi.css", "pierogi.js", "pierogi.jpg", "pierogi.svg",
+     "pierogi-display.woff2", "pierogi-text.woff2", "pierogi-mono.woff2"]
 }
 
 priv fn asset_type(file: str) -> str {

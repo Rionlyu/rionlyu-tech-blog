@@ -45,6 +45,18 @@ chmod 644 ../assets/src/tissue.wasm
 
 Run `make assets` from the root to fingerprint the module, verify the exported functions and test the mesh and vocal loop. Run `npm run test:e2e` after building the server to exercise both viewports, playback, the conditional spoken line, captions and replay.
 
+## Pierogi 504
+
+`/pierogi` serves a Polish Christmas tool-calling benchmark. To refresh the bundled, sanitized export, run this from the external `pierogi-504` project:
+
+```sh
+npm run export:blog -- /path/to/rionlyu-pierogi
+```
+
+This writes `web/assets/src/pierogi/` in the blog. From the blog root run `npm ci && make assets`. Review and check in both the export and `web/assets/dist/` together. The build fingerprints the three fonts, rewrites their relative CSS URLs and fingerprints the bundled assets. Docker uses the checked-in output.
+
+Blood reads `dist/pierogi.html` once at startup and replaces `@@ORIGIN@@` with the configured origin and `@@CSS@@`, `@@JS@@`, `@@CARD@@`, `@@ICON@@` with rooted asset paths. The export is trusted site code: review it before publishing and keep scripts external and self-hosted for the site CSP.
+
 ## Request paths
 
 - `main.blood`, `settings.blood` and `ingress.blood` configure a cleartext HTTP/1.1 listener, check the socket peer and drain on termination.

@@ -1,9 +1,9 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { build, transform } from "esbuild";
 import { gzip } from "pako";
-import { compressible, digest, media, validateDuck } from "./check-assets.mjs";
+import { compressible, digest, media, pierogiFiles, validateDuck } from "./check-assets.mjs";
 
 const root = process.cwd();
 const sourceDirectory = path.join(root, "web/assets/src");
@@ -64,6 +64,14 @@ const blot = await readFile(path.join(sourceDirectory, "blot.css"), "utf8");
 const css = blot.replace(/url\((roman|italic)\.woff2\)/g, (_, face) => `url(${manifest[`${face}.woff2`]})`);
 await emit("blot.css", (await transform(css, { loader: "css", minify: true, target: "es2022" })).code);
 await bundleScript("blot.js", "blot.js");
+
+// The export is already bundled. Only the font URLs depend on this build.
+const pierogi = path.join(sourceDirectory, "pierogi");
+for (const name of pierogiFiles) await emit(name, await readFile(path.join(pierogi, name)));
+const styles = await readFile(path.join(pierogi, "pierogi.css"), "utf8");
+await emit("pierogi.css", styles.replace(/url\(\s*(["']?)(pierogi-(?:display|text|mono)\.woff2)\1\s*\)/g,
+  (_, quote, font) => `url(${manifest[font]})`));
+await copyFile(path.join(pierogi, "index.html"), path.join(outputDirectory, "pierogi.html"));
 
 const sortedManifest = Object.fromEntries(Object.entries(manifest).sort(([left], [right]) => left.localeCompare(right)));
 await writeFile(path.join(outputDirectory, "manifest.json"), `${JSON.stringify(sortedManifest, null, 2)}\n`);

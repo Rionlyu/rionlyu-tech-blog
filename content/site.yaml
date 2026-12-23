@@ -16,9 +16,10 @@ pages:
     heading: Writing
   projects:
     title: Projects — Rionlyu
-    description: "Two open-source backend tools by Beniamin Kmieć: spoold and kube-job-doctor."
+    description: "Projects by Beniamin Kmieć: spoold, kube-job-doctor and Pierogi 504."
     heading: Projects
     source_label: View source
+    local_label: View project
   contact:
     title: Contact — Rionlyu
     description: Send a message to Beniamin Kmieć.
@@ -76,3 +77,6 @@ projects:
   - name: kube-job-doctor
     url: https://github.com/Rionlyu/kube-job-doctor
     summary: Read-only, evidence-backed diagnostics for Kubernetes Jobs managed by Kueue.
+  - name: Pierogi 504
+    url: /pierogi
+    summary: A Polish Christmas tool-calling benchmark for language models.

@@ -56,6 +56,11 @@ def request(path, status=200, headers=None, form=None):
 def check_pages():
     headers, home = request('/')
     assert 'wasm-unsafe-eval' not in headers['content-security-policy']
+    pierogi_headers, pierogi = request('/pierogi')
+    assert pierogi_headers['content-security-policy'] == headers['content-security-policy']
+    assert b'http://localhost:8080' in pierogi and b'@@' not in pierogi
+    assert b'/assets/pierogi.' in pierogi and b'/assets/pierogi.' not in home
+    request('/assets/pierogi.html', 404)
     headers, blot = request('/blot')
     assert "script-src 'self' 'wasm-unsafe-eval'" in headers['content-security-policy']
     assert "microphone=()" in headers['permissions-policy']
@@ -66,10 +71,12 @@ def check_pages():
     locations = {n.text for n in sitemap.findall('{*}url/{*}loc')}
     assert set(urls) <= locations
     assert 'http://localhost:8080/blot' in locations
+    assert 'http://localhost:8080/pierogi' in locations
     assert 'http://localhost:8080/posts/rewriting-rionlyu-in-blood' in urls
     assert b'Sitemap: http://localhost:8080/sitemap.xml' in request('/robots.txt')[1]
     assert b'Nothing here.' in request('/missing', 404)[1]
-    assert b'kube-job-doctor' in request('/projects')[1]
+    projects = request('/projects')[1]
+    assert b'kube-job-doctor' in projects and b'href="/pierogi"' in projects
     for url in urls:
         path = url.removeprefix('http://localhost:8080')
         assert path.startswith('/posts/') and path.encode() in home

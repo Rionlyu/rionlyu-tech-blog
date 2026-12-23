@@ -39,6 +39,8 @@ test "projects, contact shell and noindex not-found have independent chrome" {
         assert projects.contains("<title>Projects — Rionlyu</title>")
         assert projects.contains("<a href=\"/projects\" aria-current=\"page\">")
         assert projects.contains("<h2 class=\"project-name\">spoold</h2>")
+        assert projects.contains("<h2 class=\"project-name\">Pierogi 504</h2>")
+        assert projects.contains("href=\"/pierogi\">View project</a>")
         assert projects.contains("class=\"project-source\" href=\"https://github.com/Rionlyu/kube-job-doctor\">View source ↗</a>")
         assert !projects.contains("<script")
         let contact = rendered_page(pages, "/contact")?.body
@@ -72,6 +74,22 @@ test "Soft Tissue loads only its own player, with fingerprinted local media" {
             let path = "/assets/${manifest.get(key)?}"
             assert blot.contains(path)
             assert !home.contains(path)
+        }
+    }
+}
+
+test "Pierogi uses the configured origin and its own fingerprinted assets" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test/")
+        let page = rendered_page(pages, "/pierogi")?
+        let home = rendered_page(pages, "/")?.body
+        let assets = page_assets()?
+        assert page.mime == "text/html; charset=utf-8"
+        assert page.body.contains("https://example.test") && !page.body.contains("https://example.test//")
+        assert !page.body.contains("@@") && !page.body.contains("/assets/site.")
+        for key in ["pierogi.css", "pierogi.js", "pierogi.jpg", "pierogi.svg"] {
+            let path = "/assets/${assets.get(key)?}"
+            assert page.body.contains(path) && !home.contains(path)
         }
     }
 }
@@ -127,6 +145,7 @@ test "RSS sitemap robots and snapshot paths use the configured origin" {
         assert sitemap.body.contains("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
         assert sitemap.body.contains("<loc>https://example.test/contact</loc>")
         assert sitemap.body.contains("<loc>https://example.test/blot</loc>")
+        assert sitemap.body.contains("<loc>https://example.test/pierogi</loc>")
         assert sitemap.body.contains("<lastmod>2026-07-08</lastmod>")
         assert !sitemap.body.contains("/404") && sitemap.body.split("<loc>").len() == pages.len() - 3
         let robots = rendered_page(pages, "/robots.txt")?
@@ -211,6 +230,7 @@ priv fn fixture_snapshot(site: str, manifest: str, post: str) -> Vec<Page> needs
     std.sys.Fs.make_dir_all("web/assets/dist")?
     std.sys.write_text("content/site.yaml", site)?
     std.sys.write_text("web/assets/dist/manifest.json", manifest)?
+    std.sys.write_text("web/assets/dist/pierogi.html", "<html>@@ORIGIN@@/pierogi @@CSS@@ @@JS@@ @@ORIGIN@@@@CARD@@ @@ICON@@</html>")?
     std.sys.write_text("content/posts/fixture.md", post)?
     load_pages("https://example.test")
 }
@@ -221,7 +241,11 @@ test "unknown or unsafe site fields, bad asset references, or any invalid post r
     let post = fixture_post("one", "2025-01-01", "")
     provide { std.sys.MemFs } {
         assert load_pages("https://example.test").is_empty()
-        assert fixture_snapshot(site, manifest, post)?.len() == 9
+        let pages = fixture_snapshot(site, manifest, post)?
+        assert pages.len() == 10
+        assert rendered_page(pages, "/pierogi")?.body.contains("https://example.test/assets/pierogi.")
+        std.sys.write_text("web/assets/dist/pierogi.html", "<html>@@ORIGIN@@</html>")?
+        assert load_pages("https://example.test").is_empty()
         for bad in [
             site.replace("name: spoold", "name: KUBE-JOB-DOCTOR"),
             site.replace("name: spoold", "name: ''"),
@@ -229,6 +253,7 @@ test "unknown or unsafe site fields, bad asset references, or any invalid post r
             site.replace("url: https://", "url: javascript:"),
             site.replace("url: https://", "url: https://user@"),
             site.replace("url: https://", "url: https:///"),
+            site.replace("url: /pierogi", "url: //other.example"),
             site.replace("wordmark: Rionlyu", "wordmark: '   '"),
             site.replace("skip_content:", "wrong_key:"),
             site.replace("heading: Writing", "heading: Writing\n    extra: unexpected"),
