@@ -1,0 +1,110 @@
+namespace blog
+
+pub struct ContactConfig {
+    pub origin: str,
+    pub secret: str,
+    pub provider: str,
+    pub url: str,
+    pub token: str,
+    pub timeout_ms: u64,
+    pub rate: u64,
+    pub global_rate: u64,
+    pub window_seconds: u64,
+}
+
+@derive(Copy)
+priv struct ContactBucket {
+    priv start: u64 = 0,
+    priv count: u64 = 0,
+}
+
+pub struct ContactState {
+    priv clients: Map<str, ContactBucket>,
+    priv since_prune: u8 = 0,
+    priv global: ContactBucket = ContactBucket {},
+}
+
+pub fn ContactState.new() -> ContactState {
+    ContactState { clients: Map.new() }
+}
+
+/// The router wraps this same region for full pages and sends it alone for HTMX.
+pub struct ContactResult {
+    pub status: u16,
+    pub html: str,
+    pub cookie: str = "",
+    pub retry_after: u64 = 0,
+}
+
+@derive(std.Json)
+priv struct ContactPayload {
+    priv name: str,
+    priv email: str,
+    priv message: str,
+}
+
+/// `cookie` is the raw Cookie header, `now` UTC epoch seconds, and `client`
+/// comes from the trusted ingress. The caller handles origin and HTTP headers.
+pub fn contact(mut state: ContactState, cfg: ContactConfig, post: bool, cookie: str,
+               content_type: str, body: str, client: str, now: u64) -> ContactResult needs { Native } {
+    let disabled = cfg.provider != "webhook" && cfg.provider != "devnull"
+    let unavailable = if disabled { "Contact is not configured on this deployment." } else { "" }
+    let form = ContactForm { token: contact_cookie(cookie, cfg.secret, now), disabled }
+    let had_cookie = !form.token.is_empty()
+    if !had_cookie && !contact_issue(mut form, cfg, now) {
+        return contact_failure()
+    }
+    if !post { return contact_render(form, 200, unavailable) }
+
+    if !contact_media_type(content_type) { return contact_render(form, 400, CONTACT_INVALID) }
+    if body.len() > 64 * 1024 { return contact_render(form, 413, "That submission is too large.") }
+    let input = contact_parse(body) catch {
+        std.Malformed { .. } => return contact_render(form, 400, CONTACT_INVALID)
+    }
+
+    let name = contact_trim(input.fields.lookup("name") ?? "")
+    let name_error = contact_name_error(name, input.invalid_utf8.contains("name"))
+    if name_error.is_empty() { form.name = name.clone() }
+    let submitted = input.fields.lookup("_csrf") ?? ""
+    if !had_cookie || !equal_secret(form.token, submitted) {
+        if had_cookie && !contact_issue(mut form, cfg, now) { return contact_failure() }
+        return contact_render(form, 403, "Your form expired. Please try again.")
+    }
+    if !input.shape_ok { return contact_render(form, 400, CONTACT_INVALID) }
+    if input.invalid_utf8.contains("website") || !contact_trim(input.fields.lookup("website") ?? "").is_empty() {
+        return ContactResult { status: 204, html: "" }
+    }
+
+    let email = contact_trim(input.fields.lookup("email") ?? "")
+    let message = contact_trim(input.fields.lookup("message") ?? "")
+    form.name_error = name_error
+    form.email_error = contact_email_error(email, input.invalid_utf8.contains("email"))
+    form.message_error = contact_message_error(message, input.invalid_utf8.contains("message"))
+    if !form.name_error.is_empty() || !form.email_error.is_empty() || !form.message_error.is_empty() {
+        return contact_render(form, 422, "")
+    }
+    if disabled { return contact_render(form, 503, unavailable) }
+
+    let key = sign(cfg.secret, "contact/client:$client")
+    if key.is_empty() || cfg.window_seconds == 0 || cfg.rate == 0 || cfg.global_rate == 0 {
+        return contact_failure()
+    }
+    let retry = contact_limit(mut state, cfg, key, now)
+    if retry > 0 {
+        let res = contact_render(form, 429, "Too many messages were sent from this connection. Please try again later.")
+        res.retry_after = retry
+        return res
+    }
+
+    // Prepare the result before delivery; do not send if the success ID fails.
+    let id = secure_random()
+    if id.len() != 64 || !std.enc.is_lower_hex(id) { return contact_failure() }
+    let success = contact_success(id)
+    if cfg.provider == "webhook" {
+        let payload = std.json.encode(ContactPayload { name, email, message })
+        if !webhook(cfg.url, cfg.token, payload, cfg.timeout_ms) {
+            return contact_render(form, 502, "The message could not be sent. Please try again.")
+        }
+    }
+    ContactResult { status: 200, html: success }
+}

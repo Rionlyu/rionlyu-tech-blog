@@ -1,0 +1,164 @@
+namespace blog
+
+// Only roots (main/tests) can wire this service: provide { Native } { ... }.
+// A plain [u8] passes a pointer AND size_t; @ptr passes just the pointer.
+// All nullable native returns must be Option, otherwise NULL traps before use.
+pub shareable extern service Native {
+    priv fn sha256(data: [u8], @ptr mut out: [u8]) -> Option<std.ffi.MutPtr<u8>> = "SHA256";
+    priv fn sha256_md() -> Option<std.ffi.Ptr<u8>> = "EVP_sha256";
+    priv fn hmac(
+        md: std.ffi.Ptr<u8>, @ptr key: [u8], key_len: i32, data: [u8],
+        @ptr mut out: [u8], mut written: u32,
+    ) -> Option<std.ffi.MutPtr<u8>> = "HMAC";
+    priv fn compare(@ptr a: [u8], b: [u8]) -> i32 = "CRYPTO_memcmp";
+    priv fn rand_bytes(@ptr mut out: [u8], n: i32) -> i32 = "RAND_bytes";
+    priv fn cleanse(mut data: [u8]) = "OPENSSL_cleanse";
+
+    priv fn global_init(flags: std.ffi.CLong) -> i32 = "curl_global_init";
+    priv fn global_cleanup() = "curl_global_cleanup";
+    priv fn easy_init() -> Option<std.ffi.MutPtr<u8>> = "curl_easy_init";
+    priv fn easy_cleanup(easy: std.ffi.MutPtr<u8>) = "curl_easy_cleanup";
+    priv fn perform(easy: std.ffi.MutPtr<u8>) -> i32 = "curl_easy_perform";
+    priv fn append(list: Option<std.ffi.MutPtr<u8>>, line: std.ffi.CStr) -> Option<std.ffi.MutPtr<u8>> = "curl_slist_append";
+    priv fn free_list(list: std.ffi.MutPtr<u8>) = "curl_slist_free_all";
+
+    // The ... marker is required for the arm64 macOS varargs ABI.
+    priv fn set_long(easy: std.ffi.MutPtr<u8>, option: i32, ...value: std.ffi.CLong) -> i32 = "curl_easy_setopt";
+    priv fn set_string(easy: std.ffi.MutPtr<u8>, option: i32, ...value: std.ffi.CStr) -> i32 = "curl_easy_setopt";
+    priv fn set_list(easy: std.ffi.MutPtr<u8>, option: i32, ...value: std.ffi.MutPtr<u8>) -> i32 = "curl_easy_setopt";
+    priv fn set_writer(easy: std.ffi.MutPtr<u8>, option: i32, ...value: std.ffi.CFn<u64>) -> i32 = "curl_easy_setopt";
+    priv fn status(easy: std.ffi.MutPtr<u8>, info: i32, ...mut code: std.ffi.CLong) -> i32 = "curl_easy_getinfo";
+    @c_symbol("blog_curl_discard")
+    priv fn discard() -> std.ffi.CFn<u64>;
+}
+
+/// Standard padded base64 (CSP hash source or ETag value), not base64url.
+pub fn digest(data: [u8]) -> str needs { Native } {
+    let out: [u8; 32] = [0; 32]
+    if Native.sha256(data, mut out).is_none() { return "" }
+    std.enc.base64_str(out, .Standard)
+}
+
+/// A missing key or native failure must never produce a usable signature.
+pub fn sign(key: str, data: str) -> str needs { Native } {
+    if key.is_empty() || key.len() > std.i32.MAX.to_u64() { return "" }
+    let .Some(md) = Native.sha256_md() else { return "" }
+    let out: [u8; 32] = [0; 32]
+    defer Native.cleanse(mut out)
+    let written: u32 = 0
+    let result = Native.hmac(md, key, key.len().to_i32(), data, mut out, mut written)
+    if result.is_none() || written != 32 { return "" }
+    std.enc.hex_str(out)
+}
+
+/// Length is public. Empty strings are failure sentinels, never credentials.
+pub fn equal_secret(a: str, b: str) -> bool needs { Native } {
+    !a.is_empty() && a.len() == b.len() && Native.compare(a, b) == 0
+}
+
+/// A 256-bit token in lowercase hex. Reject an empty result at the caller.
+pub fn secure_random() -> str needs { Native } {
+    let out: [u8; 32] = [0; 32]
+    defer Native.cleanse(mut out)
+    if Native.rand_bytes(mut out, 32) != 1 { return "" }
+    std.enc.hex_str(out)
+}
+
+// curl/curl.h stable ABI identifiers. The variadic argument MUST match the option type.
+priv const CURLOPT_PROTOCOLS_STR: i32 = 10318
+priv const CURLOPT_URL: i32 = 10002
+priv const CURLOPT_PROXY: i32 = 10004
+priv const CURLOPT_DISALLOW_USERNAME_IN_URL: i32 = 278
+priv const CURLOPT_FOLLOWLOCATION: i32 = 52
+priv const CURLOPT_SSL_VERIFYPEER: i32 = 64
+priv const CURLOPT_SSL_VERIFYHOST: i32 = 81
+priv const CURLOPT_NOSIGNAL: i32 = 99
+priv const CURLOPT_TIMEOUT_MS: i32 = 155
+priv const CURLOPT_MAXFILESIZE: i32 = 114
+priv const CURLOPT_HTTPHEADER: i32 = 10023
+priv const CURLOPT_COPYPOSTFIELDS: i32 = 10165
+priv const CURLOPT_WRITEFUNCTION: i32 = 20011
+priv const CURLINFO_RESPONSE_CODE: i32 = 0x200002
+
+// curl_write_callback gets size == 1. Consume without buffering or printing.
+@c_fn("blog_curl_discard")
+priv fn discard_response(data: std.ffi.Ptr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, user: std.ffi.Ptr<u8>) -> std.ffi.CSize {
+    count
+}
+
+priv fn safe_webhook(url: str, token: str, payload: str, timeout_ms: u64) -> bool {
+    // Never let zero mean no deadline or narrow an unchecked u64 to long.
+    if timeout_ms == 0 || timeout_ms > 10000 { return false }
+    if payload.is_empty() || payload.len() > 65536 { return false }
+    safe_webhook_target(url, token)
+}
+
+priv fn safe_webhook_target(url: str, token: str) -> bool {
+    if token.len() > 4096 || url.len() > 8192 { return false }
+    if !url.starts_with("https://") || url.len() == 8 || url.byte(8) == '/' || url.byte(8) == '?' { return false }
+    if url.contains("@") || url.contains("#") || url.contains("\\") { return false }
+    for i in 0..url.len() {
+        if url.byte(i) <= 32 || url.byte(i) >= 127 { return false }
+    }
+    for i in 0..token.len() {
+        if token.byte(i) <= 32 || token.byte(i) >= 127 { return false }
+    }
+    true
+}
+
+/// One synchronous JSON POST to a configured HTTPS endpoint. Requires a
+/// thread-safe libcurl >= 8.4 with asynchronous DNS (also bounds chunked
+/// responses). Both bodies are capped at 64 KiB. No response bytes escape.
+pub fn webhook(url: str, token: str, payload: str, timeout_ms: u64) -> bool needs { Native } {
+    if !safe_webhook(url, token, payload, timeout_ms) { return false }
+    provide { std.mem.Arena } {
+        post_json(url, token, payload, timeout_ms) ?? false
+    }
+}
+
+priv fn post_json(url: str, token: str, payload: str, timeout_ms: u64) -> bool needs { Native, std.mem.Arena } fails { std.Malformed } {
+    let target = std.ffi.CStr.from_str(url)?
+    let body = std.ffi.CStr.from_str(payload)?
+    // CURL_GLOBAL_DEFAULT. Balance each successful init, including on early exits.
+    if Native.global_init(std.ffi.CLong.from_i64(3)) != 0 { return false }
+    defer Native.global_cleanup()
+    let .Some(headers) = Native.append(.None, c"Content-Type: application/json") else { return false }
+    defer Native.free_list(headers)
+    if !token.is_empty() {
+        let auth = std.ffi.CStr.from_str("Authorization: Bearer $token")?
+        // Appending to a nonempty list leaves its head unchanged, even on failure.
+        if Native.append(.Some(headers), auth).is_none() { return false }
+    }
+    let .Some(easy) = Native.easy_init() else { return false }
+    defer Native.easy_cleanup(easy)
+    transfer(easy, target, headers, body, timeout_ms)
+}
+
+priv fn transfer(
+    easy: std.ffi.MutPtr<u8>, target: std.ffi.CStr, headers: std.ffi.MutPtr<u8>,
+    body: std.ffi.CStr, timeout_ms: u64,
+) -> bool needs { Native } {
+    let on = std.ffi.CLong.from_i64(1)
+    if Native.set_string(easy, CURLOPT_PROTOCOLS_STR, c"https") != 0 { return false }
+    if Native.set_long(easy, CURLOPT_DISALLOW_USERNAME_IN_URL, on) != 0 { return false }
+    if Native.set_string(easy, CURLOPT_URL, target) != 0 { return false }
+    if Native.set_string(easy, CURLOPT_PROXY, c"") != 0 { return false }
+    if Native.set_long(easy, CURLOPT_FOLLOWLOCATION, std.ffi.CLong.from_i64(0)) != 0 { return false }
+    if Native.set_long(easy, CURLOPT_SSL_VERIFYPEER, on) != 0 { return false }
+    if Native.set_long(easy, CURLOPT_SSL_VERIFYHOST, std.ffi.CLong.from_i64(2)) != 0 { return false }
+    if Native.set_long(easy, CURLOPT_NOSIGNAL, on) != 0 { return false }
+    if Native.set_long(easy, CURLOPT_TIMEOUT_MS, std.ffi.CLong.from_i64(timeout_ms.to_i64())) != 0 { return false }
+    if Native.set_long(easy, CURLOPT_MAXFILESIZE, std.ffi.CLong.from_i64(65536)) != 0 { return false }
+    if Native.set_writer(easy, CURLOPT_WRITEFUNCTION, Native.discard()) != 0 { return false }
+    if Native.set_list(easy, CURLOPT_HTTPHEADER, headers) != 0 { return false }
+    if Native.set_string(easy, CURLOPT_COPYPOSTFIELDS, body) != 0 { return false }
+    let result = Native.perform(easy)
+    let status = std.ffi.CLong.from_i64(0)
+    if Native.status(easy, CURLINFO_RESPONSE_CODE, mut status) != 0 { return false }
+    webhook_accepted(result, status.to_i64())
+}
+
+// A server can send 200 and then stall or truncate its response.
+priv fn webhook_accepted(result: i32, status: i64) -> bool {
+    result == 0 && status >= 200 && status < 300
+}

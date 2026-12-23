@@ -1,0 +1,66 @@
+namespace blog
+
+priv fn page_rss_date(d: std.time.Date) -> str {
+    let iso = std.time.format_date(d)
+    let weekday = std.time.weekday_short(std.time.weekday(d))
+    "$weekday, ${iso[8..10]} ${std.time.month_short(d.month)} ${iso[0..4]} 00:00:00 +0000"
+}
+
+priv fn page_rss(site: PageSite, posts: Vec<PagePost>) -> Page {
+    let origin = page_escape(site.origin)
+    let body = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+          <channel>
+            <title>${page_label(site, "labels.feed_title")}</title>
+            <link>$origin/</link>
+            <description>${page_label(site, "pages.home.description")}</description>
+            <language>en</language>
+            <atom:link href="$origin/rss.xml" rel="self" type="application/rss+xml"></atom:link>
+        """
+    for post in posts {
+        let link = "$origin/posts/${post.slug}"
+        body.push("\n")
+        body.push("""
+                <item>
+                  <title>${page_escape(post.title)}</title>
+                  <link>$link</link>
+                  <guid isPermaLink="true">$link</guid>
+                  <description>${page_escape(post.summary)}</description>
+                  <pubDate>${page_rss_date(post.published)}</pubDate>
+                </item>
+            """)
+    }
+    body.push("\n  </channel>\n</rss>\n")
+    Page { path: "/rss.xml", mime: "application/rss+xml; charset=utf-8", body }
+}
+
+priv fn page_sitemap(site: PageSite, posts: Vec<PagePost>) -> Page {
+    let origin = page_escape(site.origin)
+    let body = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+        """
+    for path in ["/", "/projects", "/contact"] {
+        body.push("\n  <url>\n    <loc>$origin$path</loc>\n  </url>")
+    }
+    for post in posts {
+        body.push("\n")
+        body.push("""
+              <url>
+                <loc>$origin/posts/${post.slug}</loc>
+                <lastmod>${page_modified(post)}</lastmod>
+              </url>
+            """)
+    }
+    body.push("\n</urlset>\n")
+    Page { path: "/sitemap.xml", mime: "application/xml; charset=utf-8", body }
+}
+
+priv fn page_robots(site: PageSite) -> Page {
+    Page {
+        path: "/robots.txt"
+        mime: "text/plain; charset=utf-8"
+        body: "User-agent: *\nAllow: /\nSitemap: ${site.origin}/sitemap.xml\n"
+    }
+}

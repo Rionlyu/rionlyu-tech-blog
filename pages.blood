@@ -1,0 +1,205 @@
+namespace blog
+
+/// One pre-rendered response. For articles, structured is also the exact
+/// UTF-8 payload of the JSON-LD script, for the server's CSP hash.
+pub struct Page {
+    pub path: str
+    pub mime: str
+    pub body: str
+    pub structured: str = ""
+}
+
+/// Construct a complete startup snapshot or fail closed. No per-request I/O.
+pub fn load_pages(origin: str) -> Vec<Page> needs { std.sys.Fs } {
+    let site = page_site(origin) ?? return []
+    let posts = page_posts() ?? return []
+    // With only Fs available, date the immutable snapshot by the latest
+    // published change, not the machine's wall clock or checkout mtime.
+    for post in posts {
+        let changed = post.updated ?? post.published
+        site.year = std.num.max(site.year, changed.year)
+    }
+    let pages: Vec<Page> = []
+    pages.push(page_html(site, "/", "home", page_home(site, posts)))
+    pages.push(page_html(site, "/projects", "projects", page_projects(site)))
+    let contact = """
+        <div class="contact-page shell" data-duck-icon="${page_asset(site, "duck-icon.svg")}">
+          %%FORM%%
+        </div>
+        """
+    pages.push(page_html(site, "/contact", "contact", contact))
+    let missing = """
+        <section class="simple-page shell">
+          <h1 class="page-title">${page_label(site, "pages.not_found.heading")}</h1>
+          <p>${page_label(site, "pages.not_found.body")}</p>
+          <p><a href="/">${page_label(site, "pages.not_found.link_label")}</a></p>
+        </section>
+        """
+    pages.push(page_html(site, "/404", "not_found", missing))
+    for i in 0..posts.len() { pages.push(page_article(site, posts, i)) }
+    pages.push(page_rss(site, posts))
+    pages.push(page_sitemap(site, posts))
+    pages.push(page_robots(site))
+    pages
+}
+
+priv fn page_escape(text: str) -> str {
+    // Keep the contact server's substitution marker out of authored data.
+    text.replace("&", "&amp;").replace("%%FORM%%", "&#37;&#37;FORM&#37;&#37;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&#34;").replace("'", "&#39;")
+}
+
+priv fn page_label(site: PageSite, key: str) -> str {
+    page_escape(site.copy.get(key) ?? "")
+}
+
+priv fn page_asset(site: PageSite, key: str) -> str {
+    let file = site.assets.get(key) ?? ""
+    "/assets/${page_escape(file)}"
+}
+
+priv fn page_time(date: std.time.Date) -> str {
+    let iso = std.time.format_date(date)
+    let display = "${std.time.month_long(date.month)} ${date.day.to_u64()}, ${iso[0..4]}"
+    "<time datetime=\"$iso\">$display</time>"
+}
+
+priv fn page_home(site: PageSite, posts: Vec<PagePost>) -> str {
+    let result = """
+        <div class="shell">
+          <h1 class="sr-only">${page_label(site, "pages.home.heading")}</h1>
+          <section class="post-list" aria-label="${page_label(site, "labels.published_writing")}">
+        """
+    for post in posts {
+        let summary = if post.summary.is_empty() { "" } else { "<p class=\"post-summary\">${page_escape(post.summary)}</p>" }
+        result.push("\n")
+        result.push("""
+                <article class="post-row">
+                  <a class="post-row-link" href="/posts/${post.slug}">
+                    <div class="post-meta">
+                      ${page_time(post.published)}
+                    </div>
+                    <h2 class="post-list-title" data-pretext-title>
+                      <span class="post-title-semantic">${page_escape(post.title)}</span>
+                      <span class="post-title-visual" aria-hidden="true"></span>
+                    </h2>
+                    $summary
+                  </a>
+                </article>
+            """)
+    }
+    result.push("\n  </section>\n</div>\n")
+    result
+}
+
+priv fn page_current(active: bool) -> str {
+    if active { " aria-current=\"page\"" } else { "" }
+}
+
+priv fn page_html(site: PageSite, path: str, section: str, content: str) -> Page {
+    let meta = PageMeta {
+        section: section.clone()
+        title: site.copy.get("pages.$section.title") ?? ""
+        description: site.copy.get("pages.$section.description") ?? ""
+    }
+    page_document(site, path, meta, content)
+}
+
+priv struct PageMeta {
+    priv section: str
+    priv title: str
+    priv description: str
+    priv article_times: str = ""
+    priv structured: str = ""
+}
+
+priv fn page_document(site: PageSite, path: str, meta: PageMeta, content: str) -> Page {
+    let title = page_escape(meta.title)
+    let description = page_escape(meta.description)
+    let section = meta.section.clone()
+    let kind = if section == "article" { "article" } else { "website" }
+    let canonical = page_escape("${site.origin}$path")
+    let github = page_label(site, "identity.github")
+    let wordmark = page_label(site, "identity.wordmark")
+    let script = match section {
+        "home" => "<script defer src=\"${page_asset(site, "titles.js")}\"></script>",
+        "contact" => """
+            <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'>
+              <script defer src="${page_asset(site, "contact.js")}"></script>
+            """,
+        "not_found" => "<meta name=\"robots\" content=\"noindex, nofollow\">",
+        "article" => "${meta.article_times}\n  <script type=\"application/ld+json\">${meta.structured}</script>",
+        _ => "",
+    }
+    let body = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>$title</title>
+          <meta name="description" content="$description">
+          <link rel="canonical" href="$canonical">
+          <link rel="alternate" type="application/rss+xml" title="${page_label(site, "labels.feed_title")}" href="${page_escape(site.origin)}/rss.xml">
+          <link rel="icon" type="image/svg+xml" href="${page_asset(site, "favicon.svg")}">
+          <link rel="stylesheet" href="${page_asset(site, "site.css")}">
+          <meta property="og:site_name" content="$wordmark">
+          <meta property="og:type" content="$kind">
+          <meta property="og:title" content="$title">
+          <meta property="og:description" content="$description">
+          <meta property="og:url" content="$canonical">
+          <meta name="twitter:card" content="summary">
+          <meta name="twitter:title" content="$title">
+          <meta name="twitter:description" content="$description">
+          $script
+        </head>
+        <body>
+          <a class="skip-link" href="#main-content">${page_label(site, "labels.skip_content")}</a>
+          <header class="site-header shell">
+            <a class="wordmark" href="/" aria-label="${page_label(site, "labels.writing_home")}">$wordmark</a>
+            <nav class="site-nav" aria-label="${page_label(site, "labels.primary_navigation")}">
+              <ul>
+                <li><a href="/"${page_current(section == "home" || section == "article")}>${page_label(site, "navigation.writing")}</a></li>
+                <li><a href="/projects"${page_current(section == "projects")}>${page_label(site, "navigation.projects")}</a></li>
+                <li><a href="/contact"${page_current(section == "contact")}>${page_label(site, "navigation.contact")}</a></li>
+                <li><a href="$github" rel="me">${page_label(site, "navigation.github")}</a></li>
+              </ul>
+            </nav>
+          </header>
+          <main id="main-content" tabindex="-1">
+        $content
+          </main>
+          <footer class="site-footer shell">
+            <p class="footer-year">© ${site.year} ${page_label(site, "identity.name")}</p>
+            <ul class="footer-links">
+              <li><a href="/contact">${page_label(site, "footer.contact")}</a></li>
+              <li><a href="/rss.xml">${page_label(site, "footer.rss")}</a></li>
+              <li><a href="$github" rel="me">${page_label(site, "footer.github")}</a></li>
+            </ul>
+          </footer>
+        </body>
+        </html>
+        """
+    Page { path: path.clone(), mime: "text/html; charset=utf-8", body, structured: meta.structured.clone() }
+}
+
+priv fn page_projects(site: PageSite) -> str {
+    let result = """
+        <div class="shell">
+          <h1 class="sr-only">${page_label(site, "pages.projects.heading")}</h1>
+          <div class="projects-list">
+        """
+    for project in site.projects {
+        result.push("\n")
+        result.push("""
+                <article class="project-row">
+                  <div>
+                    <h2 class="project-name">${page_escape(project.name)}</h2>
+                    <p class="project-summary">${page_escape(project.summary)}</p>
+                    <a class="project-source" href="${page_escape(project.url)}">${page_label(site, "pages.projects.source_label")} ↗</a>
+                  </div>
+                </article>
+            """)
+    }
+    result.push("\n  </div>\n</div>\n")
+    result
+}

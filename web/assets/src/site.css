@@ -398,6 +398,7 @@ main {
 
 .article-body th,
 .article-body td {
+  overflow-wrap: anywhere;
   padding: 0.65rem;
   border: 1px solid var(--hairline);
   text-align: left;

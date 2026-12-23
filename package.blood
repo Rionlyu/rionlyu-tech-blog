@@ -1,0 +1,28 @@
+Package {
+    name: "blog"
+    version: "0.1.0"
+    entry: "blog.main"
+    ffi: .Some { value: Ffi {
+        symbols: [
+            "getpeername", "OPENSSL_cleanse", "RAND_bytes", "SHA256",
+            "EVP_sha256", "HMAC", "CRYPTO_memcmp",
+            "curl_global_init", "curl_global_cleanup", "curl_easy_init",
+            "curl_easy_cleanup", "curl_easy_perform", "curl_slist_append",
+            "curl_slist_free_all", "curl_easy_setopt", "curl_easy_getinfo",
+            "blog_curl_discard"
+        ]
+        common: Link { libs: ["crypto", "curl"] }
+        macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }
+    } }
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+    toolchain: "0.0.19"
+}

@@ -42,7 +42,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/mikrus/Cloudflared.Dockerfile
-    image: rionlyu-cloudflared:2026.7.2-security.1
+    image: rionlyu-cloudflared:2026.12.2-static.1
     restart: unless-stopped
     depends_on:
       blog:

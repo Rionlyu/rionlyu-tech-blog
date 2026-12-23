@@ -1,0 +1,26 @@
+namespace blog
+
+test "a cached reply revalidates the selected representation" {
+    provide { Native } {
+        let file = entry("/rss.xml", "application/rss+xml", "", std.bytes.of_str("feed"), std.bytes.of_str("compressed"))
+        let plain = serve_file(file, false, "")
+        let encoded = serve_file(file, true, "")
+        let tag = encoded.header("ETag") ?? ""
+        assert plain.status == 200
+        assert tag != ""
+        assert tag != (plain.header("ETag") ?? "")
+        assert serve_file(file, true, tag).status == 304
+        assert serve_file(file, false, tag).status == 200
+        assert (encoded.header("Content-Encoding") ?? "") == "gzip"
+        assert (plain.header("Vary") ?? "") == "Accept-Encoding"
+    }
+}
+
+test "web pages have a restrictive policy; only the declared script hash is allowed" {
+    provide { Native } {
+        let page = secure_headers(http.Response.text(200, "ok"), true, "abc=")
+        assert (page.header("Content-Security-Policy") ?? "").contains("script-src 'self' 'sha256-abc='")
+        assert page.header("Strict-Transport-Security").is_some()
+        assert (page.header("X-Frame-Options") ?? "") == "DENY"
+    }
+}

@@ -1,2 +1,2 @@
 *.gz binary
-internal/render/testdata/golden/*.html whitespace=-blank-at-eol
+*.blood text eol=lf

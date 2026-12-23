@@ -128,7 +128,7 @@ Inspect startup without exposing the resolved Compose configuration:
 ```sh
 docker compose --env-file .env -f deploy/mikrus/compose.yaml logs --tail=100 blog cloudflared
 docker compose --env-file .env -f deploy/mikrus/compose.yaml exec -T blog \
-  wget -q -O- http://127.0.0.1:8080/healthz
+  curl -fsS http://127.0.0.1:8080/healthz
 ```
 
 The tunnel should show four established edge connections and the internal health response should be `ok`.
@@ -153,7 +153,7 @@ Confirm that:
 
 Apply the narrowly scoped WAF, contact rate-limit, and public-page Cache Rules in the [traffic and abuse plan](traffic-and-abuse.md). Do not create a site-wide “Cache Everything” rule: contact pages and form responses must remain dynamic.
 
-The application limits itself to 64 active requests by default. Public requests beyond that limit receive `503 Service Unavailable`, `Retry-After: 5`, and a compact waiting page; the health route remains available. This is a last safety valve. Cloudflare caching should absorb legitimate article traffic before it reaches this limit.
+`MAX_IN_FLIGHT_REQUESTS` limits open connections (64 by default), including idle keep-alives. At capacity the server closes new connections without sending a waiting page or `Retry-After` header. The health probe also needs a connection, so a failed probe can indicate saturation. Check Cloudflare cache hits and connection counts before raising the limit.
 
 ## Updates
 
@@ -164,7 +164,7 @@ docker compose --env-file .env -f deploy/mikrus/compose.yaml build --pull blog c
 docker compose --env-file .env -f deploy/mikrus/compose.yaml up -d
 ```
 
-Cloudflare's upstream `2026.7.2` image contains known high-severity findings in its Go runtime and gRPC dependency. The deployment therefore builds the exact tagged source commit with Go 1.26.5 and the minimal gRPC 1.82.1 security update. The source commit, builder, runtime base, dependency checksums, and resulting image version are pinned; CI scans the rebuilt connector. Review each later upstream release and return to the official image after it passes the same scan. Dependabot proposes updates to the build and runtime bases, while the source release is reviewed manually.
+The connector copies the upstream static cloudflared 2026.12.2 executable into a pinned nonroot distroless static image. The binary needs no libc; the static base includes the CA bundle. CI checks the executable version and scans the final image. When updating, verify the upstream digest, revision and static linkage, and update the Compose tag and CI check together.
 
 Check disk use periodically with `docker system df`; Mikrus has no reliable file-backed swap, so retain the 4 GB plan for container builds.
 

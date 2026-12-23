@@ -5,5 +5,9 @@
 !/.env.example
 /bin/
 /node_modules/
+/.e2e/
 *.log
 .DS_Store
+.blood/
+/blog
+*.o

@@ -1,0 +1,79 @@
+namespace blog
+
+// Deliberately no submitted email, message or honeypot in the render model.
+priv struct ContactForm {
+    priv disabled: bool = false,
+    priv name: str = "",
+    priv name_error: str = "",
+    priv email_error: str = "",
+    priv message_error: str = "",
+    priv token: str = "",
+    priv cookie: str = "",
+}
+
+priv fn contact_failure() -> ContactResult {
+    ContactResult { status: 500, html: """
+        <div class="contact-form-region" id="contact-form-region" tabindex="-1">
+          <p class="form-error" role="alert">The request could not be completed. Please try again.</p>
+        </div>
+        """ }
+}
+
+priv fn contact_aria(field: str, error: str) -> str {
+    if error.is_empty() { return "" }
+    " aria-invalid=\"true\" aria-describedby=\"$field-error\""
+}
+
+priv fn contact_feedback(field: str, error: str) -> str {
+    if error.is_empty() { return "" }
+    "<p class=\"field-error\" id=\"$field-error\">$error</p>"
+}
+
+priv fn contact_render(form: ContactForm, status: u16, message: str) -> ContactResult {
+    let disabled = if form.disabled { " disabled" } else { "" }
+    let name = form.name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+    let alert = if message.is_empty() { "" } else { "<p class=\"form-error\" role=\"alert\">$message</p>" }
+    let html = """
+        <div class="contact-form-region" id="contact-form-region" tabindex="-1">
+          <h1 class="contact-title">Contact</h1>
+          <form class="contact-form" action="/contact" method="post"
+            hx-post="/contact" hx-target="#contact-form-region" hx-swap="outerHTML" hx-disabled-elt="find button">
+            <input type="hidden" name="_csrf" value="${form.token}">
+            $alert
+            <div class="form-field">
+              <label for="contact-name">Name</label>
+              <input id="contact-name" name="name" type="text" autocomplete="name" required maxlength="100" value="$name"${contact_aria("name", form.name_error)}>
+              ${contact_feedback("name", form.name_error)}
+            </div>
+            <div class="form-field">
+              <label for="contact-email">Email</label>
+              <input id="contact-email" name="email" type="email" inputmode="email" autocomplete="email" required maxlength="254" value=""${contact_aria("email", form.email_error)}>
+              ${contact_feedback("email", form.email_error)}
+            </div>
+            <div class="form-field">
+              <label for="contact-message">Message</label>
+              <textarea id="contact-message" name="message" required maxlength="5000"${contact_aria("message", form.message_error)}></textarea>
+              ${contact_feedback("message", form.message_error)}
+            </div>
+            <div class="hp-field" aria-hidden="true">
+              <label for="contact-website">Website</label>
+              <input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off">
+            </div>
+            <button class="send-button" type="submit"$disabled>Send</button>
+          </form>
+        </div>
+        """
+    ContactResult { status, html, cookie: form.cookie.clone() }
+}
+
+priv fn contact_success(id: str) -> str {
+    """
+    <div class="contact-form-region" id="contact-form-region" tabindex="-1">
+      <section class="contact-success" data-contact-success="$id" tabindex="-1">
+        <h1>Thank you.</h1>
+        <p>I’ll get back to you by email.</p>
+        <p class="sr-only" role="status" aria-live="polite">Message sent successfully. I’ll get back to you by email.</p>
+      </section>
+    </div>
+    """
+}

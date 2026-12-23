@@ -1,0 +1,15 @@
+namespace blog
+
+test "gzip negotiation respects an explicit refusal over a wildcard" {
+    assert !allow_gzip("br, gzip;q=0, *;q=1")
+    assert allow_gzip("GZip; q=0.5, br")
+    assert !allow_gzip("gzip;q=banana")
+    assert !allow_gzip("")
+    assert allow_gzip("*")
+}
+
+test "only safe manifest filenames can become assets" {
+    assert asset_type("site.a424fff4a44f.css").starts_with("text/css")
+    assert asset_type("../secret.css").is_empty()
+    assert asset_type("manifest.json").is_empty()
+}

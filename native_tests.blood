@@ -1,0 +1,81 @@
+namespace blog
+
+test "digest is SHA-256 in padded standard base64, including empty and binary inputs" {
+    provide { Native } {
+        assert digest("abc") == "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+        assert digest("") == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+        let binary: [u8; 4] = [0, 255, 128, 65]
+        assert digest(binary) == "NQewHmRCd6080Q2t1uM8uAEVHmLjy4maZ0Ce9wHWB5w="
+    }
+}
+
+test "sign uses HMAC-SHA256 with byte lengths (RFC 4231 case 2 and binary inputs)" {
+    provide { Native } {
+        assert sign("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        assert sign("a\0b", "x\0y") == "e3332b4f965951ec6731b4d73b3be91959b6dff459653a92e7eba8d87e8570ea"
+        assert sign("key", "") == "5d5d139563c95b5967b9bd9a8c9b233a9dedb45072794cd232dc1b74832607d0"
+        assert sign("", "message").is_empty()
+    }
+}
+
+test "empty failure sentinels never authenticate; compare the whole byte string" {
+    provide { Native } {
+        assert !equal_secret("", "")
+        assert !equal_secret("x", "")
+        assert !equal_secret("", "x")
+        assert !equal_secret("a", "aa")
+        assert !equal_secret("abc", "xbc")
+        assert !equal_secret("a\0b", "a\0c")
+        assert equal_secret("a\0b", "a\0b")
+        assert equal_secret(sign("key", "data"), sign("key", "data"))
+        assert !equal_secret(sign("key", "data"), sign("key", "Data"))
+    }
+}
+
+test "secure_random returns independent 32-byte values as lowercase hex" {
+    provide { Native } {
+        let a = secure_random()
+        let b = secure_random()
+        assert a.len() == 64 && b.len() == 64
+        assert std.enc.is_lower_hex(a) && std.enc.is_lower_hex(b)
+        assert !equal_secret(a, b)
+    }
+}
+
+test "webhook input and size bounds do not rely on transport failures" {
+    let url = "https://localhost/hook"
+    assert safe_webhook(url, "", "{}", 1)
+    assert safe_webhook(url, "test-1", std.text.repeat("x", 65536), 8000)
+    assert !safe_webhook(url, "", std.text.repeat("x", 65537), 8000)
+    assert !safe_webhook(url, std.text.repeat("x", 4097), "{}", 1)
+    assert !safe_webhook("http://localhost/", "", "{}", 50)
+    assert !safe_webhook("file:///", "", "{}", 50)
+    assert !safe_webhook("https:///localhost", "", "{}", 50)
+    assert !safe_webhook("https://", "", "{}", 50)
+    assert !safe_webhook("$url#fragment", "", "{}", 50)
+    assert !safe_webhook("$url\0suffix", "", "{}", 50)
+    assert !safe_webhook(url, "x\r\nX-Header: value", "{}", 50)
+    assert !safe_webhook(url, "x\0y", "{}", 50)
+    assert !safe_webhook(url, "", "{}", 0)
+    assert safe_webhook(url, "", "{}", 10000)
+    assert !safe_webhook(url, "", "{}", 10001)
+    assert !safe_webhook(url, "", "{}", std.u64.MAX)
+}
+
+test "webhook rejects NUL payloads, userinfo, and non-HTTPS without sending" {
+    provide { Native } {
+        assert !webhook("https://127.0.0.1/", "", "{}\0data", 50)
+        assert !webhook("https://user@127.0.0.1/", "", "{}", 50)
+        assert !webhook("http://127.0.0.1/", "", "{}", 50)
+    }
+}
+
+test "webhook accepts only a successful transfer with a 2xx status" {
+    assert !webhook_accepted(0, 0)
+    assert !webhook_accepted(0, 199)
+    assert webhook_accepted(0, 200)
+    assert webhook_accepted(0, 299)
+    assert !webhook_accepted(0, 300)
+    assert !webhook_accepted(0, 500)
+    assert !webhook_accepted(28, 200)
+}

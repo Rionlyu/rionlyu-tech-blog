@@ -14,13 +14,13 @@ Cloudflare DDoS protection + WAF + contact rate rule
 Cloudflare Tunnel
    │
    ▼
-Go request gate (64 active requests by default)
+Blood HTTP reactor (64 connections by default)
    │
    ├── capacity available ─► normal route
-   └── capacity exhausted ─► 503 + Retry-After: 5
+   └── at capacity ─► close excess connections
 ```
 
-The waiting response is the last safety valve, not the normal scaling mechanism. Most legitimate traffic to articles should be answered by Cloudflare without reaching Mikrus at all.
+The connection cap is the last safety valve, not the normal scaling mechanism. Most legitimate traffic to articles should be answered by Cloudflare without reaching Mikrus at all.
 
 ## Protections already in the application
 
@@ -28,7 +28,7 @@ The waiting response is the last safety valve, not the normal scaling mechanism.
 - The contact form uses a signed double-submit CSRF token, a hidden honeypot, an exact field allowlist, a 64 KiB request limit, bounded field lengths, and email validation.
 - Valid contact delivery attempts count against both a per-client limit of five per hour and a global limit of 100 per hour by default, whether or not the downstream webhook accepts them. This caps webhook cost during a distributed attack. Client addresses are salted and hashed in memory rather than logged, and the limiter's distinct-client state is capped at 4,096 entries. At capacity it rejects new senders until old entries expire instead of growing memory without bound.
 - Webhook delivery has an eight-second deadline, refuses redirects, and never logs names, addresses, messages, or tokens.
-- `MAX_IN_FLIGHT_REQUESTS` defaults to `64`. When all slots are occupied, a request is rejected immediately with `503 Service Unavailable`, `Cache-Control: no-store`, and `Retry-After: 5`; browser page requests receive a small readable waiting page. `/healthz` bypasses this gate.
+- `MAX_IN_FLIGHT_REQUESTS` caps open connections, including idle keep-alives. At the limit the reactor closes extra connections. The health probe also uses a connection. A separate bounded contact worker lane keeps webhook I/O off the public request loop.
 - Read and write deadlines prevent slow clients from holding connections indefinitely.
 - The production containers are non-root, read-only, capability-free, and not published on a host port in the Mikrus deployment.
 
@@ -88,7 +88,7 @@ If realistic spam gets through the honeypot and both rate limits, add Cloudflare
 | A post becomes popular | Cloudflare serves cached HTML and immutable assets; Mikrus sees only cache fills and revalidation. |
 | A bot floods the contact form | The edge rate rule challenges the burst; the honeypot, validation, and per-client limit handle requests that pass. |
 | Generic malicious traffic | Cloudflare DDoS/WAF controls absorb or block it before the tunnel. |
-| The Go process reaches its active-request ceiling | New origin requests get the short `503` waiting response and retry hint instead of accumulating in memory. |
+| The Blood process reaches its connection limit | New connections may be closed. Monitor origin failures at the edge and check the health probe. |
 | The origin briefly fails | Eligible public pages may be served stale; contact stays unavailable rather than pretending a message was accepted. |
 | Legitimate traffic stays high for days | Check cache hit ratio first, then move to a larger host or add replicas with a shared edge limit. Do not raise the request ceiling blindly. |
 

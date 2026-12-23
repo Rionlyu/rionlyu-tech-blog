@@ -1,0 +1,59 @@
+namespace blog
+
+priv fn contact_assert_outcome(result: ContactResult, code: u16, shell: str) {
+    assert result.status == code
+    for fragment in [false, true] {
+        if code == 200 && !result.cookie.is_empty() && fragment { continue }
+        let reply = form_response(result, fragment, shell)
+        assert reply.status == code
+        if code == 204 {
+            assert reply.body is .Empty
+            assert reply.header("X-Contact-Fragment").is_none()
+            continue
+        }
+        assert reply.content_type == "text/html; charset=utf-8"
+        assert (reply.header("X-Contact-Fragment") ?? "") == (if fragment { "1" } else { "" })
+        assert (reply.header("Set-Cookie") ?? "") == result.cookie
+        assert (reply.header("Retry-After") ?? "") == (if code == 429 { "3600" } else { "" })
+        let body = match reply.body { .Text(text) => text, _ => "" }
+        if fragment { assert body == result.html }
+        assert body.contains("id=\"contact-form-region\"")
+        assert body.contains("<!doctype html>") == !fragment
+        assert body.contains("data-duck-icon") == !fragment
+        assert body.contains("/assets/contact.") == !fragment
+        assert !body.contains("%%FORM%%")
+        if code == 200 && result.cookie.is_empty() {
+            assert body.contains("<h1>Thank you.</h1>") && body.contains("data-contact-success")
+            assert !body.contains("<form") && !body.contains(">Contact</h1>")
+        } else {
+            assert body.contains("<form") && !body.contains("data-contact-success")
+        }
+    }
+}
+
+test "contact full pages and HTMX fragments agree on outcomes but not framing" {
+    provide { Native, std.sys.Host } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        cfg.rate = 2
+        let shell = ""
+        for p in load_pages(cfg.origin) {
+            if p.path == "/contact" { shell = p.body.clone() }
+        }
+        assert shell.contains("%%FORM%%")
+        let page = contact_open(mut state, cfg)
+        contact_assert_outcome(page, 200, shell)
+        contact_assert_outcome(contact(mut state, cfg, true, "", CONTACT_TYPE, "", "one", CONTACT_NOW), 403, shell)
+        contact_assert_outcome(contact_post(mut state, cfg, page, "$CONTACT_TEST_DATA&extra=foo"), 400, shell)
+        contact_assert_outcome(contact_post(mut state, cfg, page, std.text.repeat("x", 65536)), 413, shell)
+        contact_assert_outcome(contact_post(mut state, cfg, page, "${CONTACT_TEST_DATA}spam"), 204, shell)
+        contact_assert_outcome(contact_post(mut state, cfg, page, "name=&email=&message=&website="), 422, shell)
+        cfg.provider = "disabled"
+        contact_assert_outcome(contact_post(mut state, cfg, page, CONTACT_TEST_DATA), 503, shell)
+        cfg.provider = "webhook"
+        contact_assert_outcome(contact_post(mut state, cfg, page, CONTACT_TEST_DATA), 502, shell)
+        cfg.provider = "devnull"
+        contact_assert_outcome(contact_post(mut state, cfg, page, CONTACT_TEST_DATA), 200, shell)
+        contact_assert_outcome(contact_post(mut state, cfg, page, CONTACT_TEST_DATA), 429, shell)
+    }
+}

@@ -1,0 +1,88 @@
+namespace blog
+
+priv fn redirect(req: http.Request, cfg: Settings, path: str) -> Option<http.Response> needs { Native } {
+    if path == "/healthz" { return .None }
+    let host = req.header("Host") ?? ""
+    let proto = req.header("X-Forwarded-Proto") ?? ""
+    let parts = cfg.form.origin.split("://")
+    let requested = canonical_origin("${parts[0]}://$host", false) ?? ""
+    let www = requested == "${parts[0]}://www.${parts[1]}"
+    if www || (cfg.production && (!proto.eq_ignore_ascii_case("https") || requested != cfg.form.origin)) {
+        let target = "${cfg.form.origin}$path"
+        let query = std.bytes.to_str(req.query()) ?? ""
+        if !query.is_empty() { target.push("?$query") }
+        return .Some(private_reply(http.Response.status(308).with_header("Location", target), cfg.production))
+    }
+    .None
+}
+
+priv fn answer(req: http.Request, cfg: Settings, site: Snapshot) -> http.Response needs { Native } {
+    let prod = cfg.production
+    let path = std.bytes.to_str(req.path()) ?? ""
+    if redirect(req, cfg, path) is .Some(r) { return move r }
+    if req.method() is .Get || req.method() is .Head {
+        if path == "/healthz" { return private_reply(http.Response.text(200, "ok\n"), prod) }
+        for file in site.files {
+            if file.path == path {
+                let gzip = allow_gzip(req.header("Accept-Encoding") ?? "")
+                let result = serve_file(file, gzip, req.header("If-None-Match") ?? "")
+                return secure_headers(move result, prod, file.hash)
+            }
+        }
+        return private_reply(http.Response.text(404, site.missing.clone()).with_content_type("text/html; charset=utf-8"), prod)
+    }
+    private_reply(http.Response.wrong_method("GET, HEAD"), prod)
+}
+
+priv layer PublicRoutes(cfg: Settings, site: Snapshot): http.Exchange needs { Native } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1)?
+        b.add(.Get, "/healthz", 2)?
+        b.add(.Get, "/posts/{slug}", 3)?
+        b.add(.Get, "/projects", 4)?
+        b.add(.Get, "/rss.xml", 5)?
+        b.add(.Get, "/sitemap.xml", 6)?
+        b.add(.Get, "/robots.txt", 7)?
+        b.add(.Get, "/assets/{file}", 8)?
+        b.add_with_plan(.Get, "/contact", 9, .Worker {})?
+        b.add_with_plan(.Post, "/contact", 10, .Worker { max_bytes: .Some(65536) })?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(answer(req, cfg, site))
+    }
+}
+
+priv fn origin_allowed(req: http.Request, expected: str) -> bool {
+    // Only an absent Origin is optional. Reject a second value or invalid UTF-8.
+    let raw = req.rx.view_of()
+    let headers = req.head.headers
+    let value = http.header_in(raw, headers, "Origin") ?? return true
+    let end = value.off + value.len
+    let rest = std.bytes.Span { off: end, len: headers.off + headers.len - end }
+    if (try http.header_in(raw, rest, "Origin")).is_ok() { return false }
+    let origin = http.text(raw, value.off.to_u64(), end.to_u64()) ?? return false
+    let .Some(actual) = canonical_origin(origin, false) else { return false }
+    actual == expected
+}
+
+// A synchronous webhook must never block the reactor. A bounded worker lane
+// holds contact traffic; the public snapshot and health checks stay available.
+priv layer Forms(cfg: Settings, shell: str, state: std.sync.Mutex<ContactState>): http.WorkerHandler needs { std.sys.Clock, Native } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if redirect(req, cfg, "/contact") is .Some(r) { return .Reply(move r) }
+        let post = req.method() is .Post
+        if post && !origin_allowed(req, cfg.form.origin) {
+            return .Reply(private_reply(http.Response.status(403), cfg.production))
+        }
+        let fragment = post && (req.header("HX-Request") ?? "").eq_ignore_ascii_case("true")
+        let client = client_key(req.header("X-Forwarded-For") ?? "", cfg.production)
+        let cookie = req.header("Cookie") ?? ""
+        let media = req.header("Content-Type") ?? ""
+        let body = std.bytes.to_str(req.body_bytes()) catch {
+            std.Malformed { .. } => return .Reply(private_reply(http.Response.status(400), cfg.production)),
+        }
+        let now = std.time.wall_ns().to_u64() / 1000000000
+        let outcome = state.with { mut st => contact(mut st, cfg.form, post, cookie, media, body, client, now) }
+        .Reply(private_reply(form_response(outcome, fragment, shell), cfg.production))
+    }
+}

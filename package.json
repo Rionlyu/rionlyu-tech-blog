@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node tools/mark-node-modules.mjs",
+    "test:e2e": "E2E_TELEMETRY_DISABLED=1 e2e run",
     "build:assets": "node tools/build-assets.mjs",
     "check:assets": "node tools/check-assets.mjs"
   },
@@ -13,6 +13,8 @@
     "htmx.org": "2.0.10"
   },
   "devDependencies": {
+    "@e2e-dev/web": "0.17.2",
+    "e2e": "0.26.1",
     "esbuild": "0.28.1",
     "pako": "3.0.1"
   },

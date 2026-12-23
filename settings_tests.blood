@@ -1,0 +1,102 @@
+namespace blog
+
+test "malformed settings cannot pick permissive defaults" {
+    assert interval("8s") == 8000
+    assert interval("1h") == 3600000
+    assert interval("90ms") == 90
+    assert interval("0m") == 0
+    assert interval("1week") == 0
+    assert interval("99999999999999999999h") == 0
+    assert proxy_ip("172.31.0.3/32") == "172.31.0.3"
+    assert proxy_ip("0.0.0.0/0") == ""
+    assert !safe_webhook_target("http://provider.example/send", "")
+    assert !safe_webhook_target("https://user@provider.example/", "")
+    assert canonical_origin("https://provider.example/a", true).is_none()
+    assert canonical_origin("http://localhost:9000", false).is_some()
+    assert canonical_origin("http://provider.example", true).is_none()
+    assert safe_webhook_target("https://example.org/hook?q=123", "")
+}
+
+priv fn origin_test_request(raw: str) -> Option<http.Request> {
+    let scan: u64 = 0
+    let .Whole { req } = http.next_request(raw, mut scan, 65536) else { return .None }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(raw)
+    .Some(http.Request.from_wire(req, move bytes))
+}
+
+test "canonical origin uses the browser authority for redirects and forms" {
+    provide { std.sys.Env.Test, Native } {
+        std.sys.Env.Test.set("CANONICAL_ORIGIN", "https://Blog.Example:443")
+        let .Some(cfg) = settings() else { assert false; return }
+        assert cfg.form.origin == "https://blog.example"
+        cfg.production = true
+        for host in ["blog.example", "BLOG.EXAMPLE:443", "blog.example:8443", "www.blog.example"] {
+            let raw = "GET /contact?a=1 HTTP/1.1\r\nHost: $host\r\nX-Forwarded-Proto: https\r\n\r\n"
+            let .Some(req) = origin_test_request(raw) else { assert false; return }
+            let result = redirect(req, cfg, "/contact")
+            if host == "blog.example" || host == "BLOG.EXAMPLE:443" {
+                assert result.is_none()
+            } else {
+                let .Some(reply) = result else { assert false; return }
+                assert (reply.header("Location") ?? "") == "https://blog.example/contact?a=1"
+            }
+        }
+        std.sys.Env.Test.set("CANONICAL_ORIGIN", "http://LocalHost:80")
+        let .Some(local) = settings() else { assert false; return }
+        assert local.form.origin == "http://localhost"
+        std.sys.Env.Test.set("CANONICAL_ORIGIN", "https://Blog.Example:8443")
+        let .Some(custom) = settings() else { assert false; return }
+        assert custom.form.origin == "https://blog.example:8443"
+        for bad in [
+            "https://", "https://a@b", "https://a/", "https://a?x", "https://a#x",
+            "https://a:", "https://a:0", "https://a:65536", "https://a:bad",
+        ] {
+            std.sys.Env.Test.set("CANONICAL_ORIGIN", bad)
+            assert settings().is_none()
+        }
+    }
+}
+
+test "contact Origin must match scheme, host and effective port when present" {
+    for value in [
+        "https://Blog.Example:443", "https://blog.example", "https://blog.example:8443",
+        "http://blog.example", "https://blog.example/", "https://other.example", "null", "",
+        "https://blog.example\r\nOrigin: https://other.example",
+    ] {
+        let raw = "POST /contact HTTP/1.1\r\nHost: blog.example\r\nOrigin: $value\r\nContent-Length: 0\r\n\r\n"
+        let .Some(request) = origin_test_request(raw) else { assert false; return }
+        let standard = value == "https://Blog.Example:443" || value == "https://blog.example"
+        assert origin_allowed(request, "https://blog.example") == standard
+        assert origin_allowed(request, "https://blog.example:8443") == (value == "https://blog.example:8443")
+    }
+}
+
+test "webhook URL byte limit is enforced at startup" {
+    provide { std.sys.Env.Test, Native } {
+        std.sys.Env.Test.set("CONTACT_PROVIDER", "webhook")
+        let base = "https://localhost/"
+        let url = "$base${std.text.repeat("x", 8192 - base.len())}"
+        std.sys.Env.Test.set("CONTACT_WEBHOOK_URL", url)
+        assert settings().is_some()
+        assert safe_webhook(url, "", "{}", 1)
+        std.sys.Env.Test.set("CONTACT_WEBHOOK_URL", "${url}x")
+        assert settings().is_none()
+        assert !safe_webhook("${url}x", "", "{}", 1)
+    }
+}
+
+test "webhook token byte limit is enforced at startup" {
+    provide { std.sys.Env.Test, Native } {
+        std.sys.Env.Test.set("CONTACT_PROVIDER", "webhook")
+        let url = "https://localhost/"
+        std.sys.Env.Test.set("CONTACT_WEBHOOK_URL", url)
+        let token = std.text.repeat("x", 4096)
+        std.sys.Env.Test.set("CONTACT_WEBHOOK_TOKEN", token)
+        assert settings().is_some()
+        assert safe_webhook(url, token, "{}", 1)
+        std.sys.Env.Test.set("CONTACT_WEBHOOK_TOKEN", "${token}x")
+        assert settings().is_none()
+        assert !safe_webhook(url, "${token}x", "{}", 1)
+    }
+}

@@ -1,0 +1,91 @@
+namespace blog
+
+priv const CONTACT_LIFETIME: u64 = 7200
+
+priv fn contact_signature(secret: str, nonce: str) -> str needs { Native } {
+    let mac = std.enc.hex_decode_vec(sign(secret, nonce)) ?? []
+    if mac.len() != 32 { return "" }
+    std.enc.base64_str(mac, .UrlNoPad)
+}
+
+// Keep the signed, 32-byte URL-safe nonce format. Include the issuance time
+// inside the MAC so the server enforces the browser's two-hour limit too.
+priv fn contact_issue(mut form: ContactForm, cfg: ContactConfig, now: u64) -> bool needs { Native } {
+    if cfg.secret.len() < 32 || now > std.i64.MAX.to_u64() / 1000000000 - CONTACT_LIFETIME {
+        return false
+    }
+    let random = std.enc.hex_decode_vec(secure_random()) ?? []
+    if random.len() != 32 { return false }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_be(now)
+    bytes.push_bytes(random[0..24])
+    let nonce = std.enc.base64_str(bytes, .UrlNoPad)
+    let signature = contact_signature(cfg.secret, nonce)
+    if signature.is_empty() { return false }
+    form.token = "$nonce.$signature"
+    let expiry = std.time.Timestamp { ns: (now + CONTACT_LIFETIME).to_i64() * 1000000000 }
+    let date = std.time.format_civil(std.time.utc(expiry), "%a, %d %b %Y %T GMT")
+    form.cookie = "rionlyu_csrf=${form.token}; Path=/contact; Expires=$date; Max-Age=$CONTACT_LIFETIME; HttpOnly; SameSite=Strict"
+    if cfg.origin.starts_with("https://") { form.cookie.push("; Secure") }
+    true
+}
+
+priv fn contact_cookie(raw: str, secret: str, now: u64) -> str needs { Native } {
+    let token = ""
+    for part in raw.split(";") {
+        let pair = part.trim()
+        if pair.starts_with("rionlyu_csrf=") {
+            if !token.is_empty() || pair.len() != "rionlyu_csrf=".len() + 87 { return "" }
+            token = pair["rionlyu_csrf=".len()..pair.len()].clone()
+        }
+    }
+    if token.is_empty() || secret.len() < 32 { return "" }
+    let parts = token.split_once(".") catch { NotFound { .. } => return "" }
+    if parts.before.len() != 43 || parts.after.len() != 43 { return "" }
+    let decoded = std.enc.base64_decode_vec(parts.before, .UrlNoPad) ?? []
+    if decoded.len() != 32 || !equal_secret(parts.after, contact_signature(secret, parts.before)) {
+        return ""
+    }
+    let issued = std.bytes.load_u64_be(decoded, 0)
+    if now < issued || now - issued >= CONTACT_LIFETIME { return "" }
+    token
+}
+
+priv fn contact_remaining(bucket: ContactBucket, now: u64, window: u64) -> u64 {
+    if bucket.count == 0 { return 0 }
+    let age = now - std.num.min(bucket.start, now)
+    window - std.num.min(age, window)
+}
+
+// A zero result admits the attempt. Charge the client first and only then
+// the shared bucket; failed deliveries are not refunded.
+priv fn contact_limit(mut state: ContactState, cfg: ContactConfig, key: str, now: u64) -> u64 {
+    let window = cfg.window_seconds
+    let capacity = state.clients.len() >= 4096 && !state.clients.contains(key)
+    if capacity || state.since_prune == 127 {
+        state.clients.retain { _, entry => contact_remaining(entry, now, window) > 0 }
+        state.since_prune = 0
+        if capacity && state.clients.len() >= 4096 {
+            let retry = window
+            for entry in state.clients.values_view() {
+                retry = std.num.min(retry, contact_remaining(entry, now, window))
+            }
+            return retry
+        }
+    }
+    let bucket = state.clients.lookup(key) ?? ContactBucket {}
+    let remaining = contact_remaining(bucket, now, window)
+    if remaining == 0 {
+        bucket = ContactBucket { start: now }
+    } else if bucket.count >= cfg.rate { return remaining }
+    bucket.count += 1
+    state.clients.insert(key.clone(), bucket)
+    state.since_prune += 1
+
+    let shared = contact_remaining(state.global, now, window)
+    if shared == 0 {
+        state.global = ContactBucket { start: now }
+    } else if state.global.count >= cfg.global_rate { return shared }
+    state.global.count += 1
+    0
+}

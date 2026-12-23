@@ -1,160 +1,66 @@
 # rionlyu.com
 
-The source for Beniamin Kmieć’s technical blog. It is a small Go server that loads authored Markdown once, renders escaped HTML templates, and serves an immutable content snapshot. JavaScript is limited to the writing-index title experiment and the contact-success celebration.
+Blood 0.0.19 HTTP application for Beniamin Kmieć’s technical blog. The HTML, feeds, routing, proxy checks and contact workflow are generated or handled in Blood. The browser assets remain local CSS and JavaScript. No Go toolchain is needed to build or run the site. Cloudflared and Caddy are separate deployment infrastructure.
 
-The project is open source under the [MIT License](LICENSE). Bundled third-party artwork retains its separately documented Apache-2.0 license.
+## Run and test
 
-## Run locally
-
-Requirements: Go 1.26, Node.js 24 or newer, and npm.
+With the matching SDK, Clang, libcurl and OpenSSL development files, run from the repository root:
 
 ```sh
-npm ci
-npm run build:assets
-go run ./cmd/blog
+blood pkg fetch
+blood check
+blood test --release
+blood run
 ```
 
-Open `http://localhost:8080`. Development defaults to the explicit `devnull` contact provider: it accepts and discards a message so the complete form flow can be tested without logging private content. It is rejected when `ENVIRONMENT=production`.
+Open `http://localhost:8080`. Development listens on loopback. `PORT=9090 CANONICAL_ORIGIN=http://localhost:9090 blood run` selects another port. The development `devnull` provider discards synthetic submissions. Production rejects it. The application reads environment variables, not `.env` files. Compose uses a protected host file.
 
-The application reads environment variables directly; it does not load `.env` files. The common local override is:
+Alternatively, use Docker on native Linux amd64 or arm64, including Docker Desktop’s native Linux VM. The amd64 compiler can fail under Rosetta on Apple Silicon. The Dockerfile checks the SDK archive against a pinned SHA-256 and runs the release tests before compiling the server.
 
 ```sh
-PORT=9090 CANONICAL_ORIGIN=http://localhost:9090 go run ./cmd/blog
+docker build -t rionlyu-blog:local .
+python3 tools/test_http.py rionlyu-blog:local
 ```
 
-Useful commands:
+The HTTP suite uses a read-only container without external networking and no real webhook. On a native Linux Docker host with OpenSSL, run `python3 tools/test_ingress.py rionlyu-blog:local` for the production-mode checks. They use two peers on an internal bridge and a temporary HTTPS receiver bound to its gateway. No public ports or production credentials are needed.
 
-```sh
-make assets       # fingerprint CSS, Pretext/HTMX bundles, favicon, and duck icon
-make test         # unit, render-golden, and HTTP integration tests
-make test-race
-make check        # assets, vet, staticcheck, tests, race tests, vuln scan, build
-make build        # bin/blog
-```
+Use Node.js 24.8+ with `npm ci && make assets` to regenerate the fingerprinted browser bundles. `make check` also needs Python 3.10+ and Docker.
 
-## Architecture
+For browser tests, run `npm ci`, `make build`, then `npm run test:e2e`. On a fresh Linux runner install Chromium and its dependencies first with `./node_modules/.bin/e2e-web install chromium --with-deps`. The e2e.com runner starts a loopback-only process per viewport with a fresh port and `CONTACT_PROVIDER=devnull`. It checks article navigation, horizontal overflow, form error focus, cleared private fields, and recovery from an oversized POST with a valid 5,000-character Unicode message. This does not verify webhook delivery. Tests use exact assertions, no model credentials or hosted browser. CI sets `E2E_DOCKER=1` to exercise the built image on Linux instead of a local binary. Reports stay under `.e2e/`.
 
-The dependency direction is intentionally short:
+## Request paths
 
-```text
-content/*.yaml + content/posts/*.md
-                 │
-                 ▼
-         internal/content ──────► internal/render ──────► internal/httpserver
-                                         ▲                       │
-web/templates + fingerprinted assets ────┘                       ▼
-                                                        internal/contact
-                                                                 ▲
-internal/config ─────────────► cmd/blog (composition root) ──────┘
-```
+- `main.blood`, `settings.blood` and `ingress.blood` configure a cleartext HTTP/1.1 listener, check the socket peer and drain on termination.
+- `pages*.blood` builds the index, articles, projects, contact shell, not-found page, RSS, robots and sitemap. `snapshot.blood` loads assets by manifest and prepares the compressed and uncompressed responses.
+- `routes.blood` and `responses.blood` implement canonical redirects, headers, conditional requests and a bounded contact worker lane. A slow webhook must not block the public request loop.
+- `contact*.blood` handles CSRF, shape and field checks, honeypot, rate limits and normal or HTMX responses. `native*` binds the security libraries. A production success response requires provider acceptance, not merely a completed connection.
 
-- `internal/content` strictly decodes front matter, validates slugs/dates, renders Markdown, sanitizes the result, sorts posts, and exposes value copies from an immutable startup snapshot.
-- `internal/render` parses one typed template set per page and validates the fingerprinted asset manifest at startup.
-- `internal/httpserver` owns routing, canonical metadata, feeds, middleware, caching, proxy trust, CSRF, and the contact request/response variants.
-- `internal/contact` owns message validation, the in-memory rate policy, and the only external delivery interface.
-- `cmd/blog` constructs concrete dependencies and owns server timeouts, signals, and graceful shutdown.
+## Publish an article
 
-A page request reads the immutable snapshot, builds a typed view model, renders into a buffer, and only then writes a response. Public pages advertise a short shared-cache lifetime so an edge cache can absorb traffic spikes. An active-request gate rejects excess origin work with a retryable `503` instead of building an unbounded queue. A contact request is size-limited and shape-checked, verifies a signed double-submit CSRF token, evaluates the honeypot and validation, applies the per-client rate limit, and calls `contact.Sender` with a deadline. The success marker is rendered only after the configured provider returns a 2xx acceptance.
-
-There is no database, runtime content parsing, global service container, background framework, client-side router, or remote runtime asset.
-
-### Deliberate tradeoffs
-
-- The rate limiter is process-local. This is correct for one small instance; a multi-replica deployment needs a shared edge limit or a deliberately added shared limiter.
-- Contact errors preserve only the validated name. Email addresses and message bodies are not reflected after a failed submission, reducing accidental retention in intermediary HTML caches and browser history.
-- The title experiment reserves the semantic headline’s original height. Pretext handles only the active mouse-hovered title; touch, pen, reduced-motion, no-JavaScript, and unsupported layouts keep ordinary linked text.
-- Article content is embedded in the binary. Publishing therefore creates a reviewable deployment artifact and avoids a writable production content store.
-
-## Publish a post
-
-Create `content/posts/<slug>.md`:
+Create a UTF-8 file under `content/posts/` with YAML front matter:
 
 ```md
 ---
 title: A precise title
 slug: a-precise-title
 date: 2026-07-22
-updated: 2026-07-24 # optional; never before date
-summary: One optional line used in lists and metadata.
+summary: One line for lists and metadata.
 draft: false
 ---
 
-Markdown starts here.
+The first paragraph goes here.
 ```
 
-Slugs must use lowercase letters, numbers, and single hyphens. Dates use `YYYY-MM-DD`. Duplicate slugs, unknown front-matter fields, malformed content, unsafe URLs, or invalid templates fail startup and tests. Raw HTML is not emitted; rendered Markdown passes through an explicit allowlist sanitizer. Headings receive stable copyable fragment links.
-
-Edit navigation, page descriptions, labels, identity copy, and the two project entries in `content/site.yaml`. Run `make test` before publishing. A rebuild embeds the new snapshot and automatically updates the index, RSS, sitemap, adjacent-post navigation, structured data, and canonical URLs.
-
-## Contact provider
-
-Production uses a generic HTTPS webhook. Configure:
-
-```text
-CONTACT_PROVIDER=webhook
-CONTACT_WEBHOOK_URL=https://provider.example/accepted-messages
-CONTACT_WEBHOOK_TOKEN=...
-CONTACT_DELIVERY_TIMEOUT=8s
-CONTACT_RATE_LIMIT=5
-CONTACT_GLOBAL_RATE_LIMIT=100
-CONTACT_RATE_WINDOW=1h
-MAX_IN_FLIGHT_REQUESTS=64
-CSRF_SECRET=...
-```
-
-The server sends one JSON request:
-
-```json
-{"name":"...","email":"...","message":"..."}
-```
-
-When a token is set it is sent as `Authorization: Bearer …`. Redirects are refused so credentials cannot cross origins. Any 2xx response means accepted; timeouts, transport failures, and other statuses produce a generic accessible error and never trigger the duck celebration. The server never logs message bodies, names, email addresses, tokens, or client IP addresses.
-
-Generate a CSRF secret with at least 32 bytes of entropy, for example `openssl rand -base64 32`, and store it in the host’s secret manager. `.env.example` intentionally contains variable names only.
-
-## Dependencies
-
-Every non-standard runtime/build dependency is pinned:
-
-| Dependency | Why it exists |
-|---|---|
-| `goldmark` 1.8.4 | CommonMark/GFM parsing with raw HTML disabled |
-| `bluemonday` 1.0.27 | Defense-in-depth allowlist sanitation after Markdown rendering |
-| `yaml.v3` 3.0.1 | Strict front matter and content-copy decoding |
-| `x/net` 0.57.0 | Explicit secure override for the sanitizer’s HTML tokenizer dependency |
-| `@chenglou/pretext` 0.0.8 | Cached variable-width layout for the one title interaction |
-| `htmx.org` 2.0.10 | Progressive contact-form fragment submission |
-| `esbuild` 0.28.1 | Tiny local build step for the two page-specific bundles and CSS |
-| `pako` 3.0.1 | Platform-independent generation of committed precompressed assets |
-| Caddy 2.11.4 with gRPC 1.82.1 | Minimal TLS edge image with the current fixed Go dependency set |
-| cloudflared 2026.7.2 source, Go 1.26.5, gRPC 1.82.1 | Pinned outbound connector rebuilt with the current security fixes |
-| Noto Emoji `duck` at `8998f5d` | Apache-2.0-licensed duck by Google, rendered as a monochrome text-color mask |
-
-`package-lock.json` and `go.sum` record transitive dependencies. CI action revisions are pinned by commit SHA. The browser build contains no CDN imports, trackers, remotely hosted fonts, or animation libraries. See `THIRD_PARTY_NOTICES.md` and `LICENSES/Apache-2.0.txt` for the bundled icon notice and license.
+Use lowercase ASCII letters, numbers and single hyphens for the slug. Keep an existing slug stable. The server loads `content/` and `web/assets/dist/` once at startup. The image contains both directories. Rebuild and test it before publishing. Check the index, adjacent links, XML feeds and article fragments.
 
 ## Production
 
-For the selected Mikrus 3.5 setup—Docker Compose, an outbound Cloudflare Tunnel, exact trusted-proxy configuration, DNS, verification, updates, and rollback—follow the [Mikrus deployment guide](docs/mikrus-deployment.md). The [conventional VPS guide](docs/deployment.md) remains available for a host with dedicated public ports.
+Use the [Mikrus guide](docs/mikrus-deployment.md) for the existing tunnel or the [Caddy guide](docs/deployment.md) for a dedicated VPS. Keep `ENVIRONMENT=production`. The app requires an HTTPS `CANONICAL_ORIGIN`, `CONTACT_PROVIDER=webhook`, an HTTPS `CONTACT_WEBHOOK_URL`, and a high-entropy `CSRF_SECRET` with at least 32 bytes. `CONTACT_WEBHOOK_TOKEN` is optional. Do not print the environment, send real messages in a smoke test, or publish the application port.
 
-The image can also run directly on any container host:
+Set `TRUSTED_PROXY_CIDRS` to the one fixed IPv4 `/32` of the container forwarding traffic. Loopback is reserved for in-container probes. Do not share the network namespace with untrusted processes. The proxy must set `X-Forwarded-Proto` and append the client address to `X-Forwarded-For`. The `/healthz` probe doesn't depend on public TLS. See [traffic and abuse](docs/traffic-and-abuse.md) for limits. Set durations as integers with units: `CONTACT_DELIVERY_TIMEOUT=8s` (at most ten seconds), `CONTACT_RATE_WINDOW=1h` (whole seconds, at most one day). Changing instances resets process-local counters.
 
-Build and run the non-root container:
+Blood is pre-alpha. Review the [pinned security policy](https://github.com/anomalyco/blood/blob/v0.0.19/.github/SECURITY.md) before upgrading. Terminate incoming TLS at the existing edge. Do not replace native security operations with the experimental Blood crypto or TLS packages. The app does not expose a WebSocket endpoint.
 
-```sh
-docker build -t rionlyu-blog:latest .
-docker run --read-only --tmpfs /tmp \
-  -p 8080:8080 \
-  -e ENVIRONMENT=production \
-  -e CANONICAL_ORIGIN=https://rionlyu.com \
-  -e CONTACT_PROVIDER=webhook \
-  -e CONTACT_WEBHOOK_URL=https://provider.example/accepted-messages \
-  -e CONTACT_WEBHOOK_TOKEN \
-  -e CSRF_SECRET \
-  rionlyu-blog:latest
-```
+Keep the previous image tagged for rollback. Deploy only the tested blog image. Verify the public index, post URL, RSS, sitemap and health. Contact pages must be `no-store` and carry a secure cookie. Revert the image and source revision if any check fails.
 
-The process reads `PORT`, exposes `/healthz`, sets explicit HTTP timeouts, and shuts down gracefully on `SIGTERM`. See [docs/deployment.md](docs/deployment.md) for DNS, TLS, proxy trust, redirects, and backup/restore.
-
-## Security
-
-CI runs formatting checks, npm audit, `go vet`, staticcheck, unit and HTTP integration tests, race tests, `govulncheck`, binary compilation, complete container builds, Compose validation, and high/critical vulnerability scans of the application, Caddy, and Cloudflare Tunnel images. Dependabot watches Go, npm, Caddy, container bases, and GitHub Actions dependencies; the pinned cloudflared source release is reviewed manually. The [traffic and abuse plan](docs/traffic-and-abuse.md) documents edge WAF/rate-limit/cache settings, graceful overload behavior, monitoring, and incident response. Please report suspected vulnerabilities through the private process in [SECURITY.md](SECURITY.md), not a public issue.
+MIT license. Bundled artwork retains its [separate license](THIRD_PARTY_NOTICES.md).

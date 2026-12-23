@@ -1,0 +1,76 @@
+namespace blog
+
+priv struct Settings {
+    production: bool,
+    port: u16,
+    limit: u64,
+    proxy: str,
+    form: ContactConfig,
+}
+
+priv fn env(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback.clone()
+}
+
+priv fn interval(raw: str) -> u64 {
+    for unit in ["ms", "s", "m", "h"] {
+        if !raw.ends_with(unit) { continue }
+        let n = std.num.parse_u64(raw[0..raw.len() - unit.len()]) ?? 0
+        if n > 86400000 { return 0 }
+        let scale: u64 = match unit { "ms" => 1, "s" => 1000, "m" => 60000, _ => 3600000 }
+        return n * scale
+    }
+    0
+}
+
+// Our two Compose deployments use one fixed IPv4 peer, never a subnet.
+priv fn proxy_ip(raw: str) -> str {
+    if !raw.ends_with("/32") { return "" }
+    let ip = std.sys.Ipv4Addr.parse(raw[0..raw.len() - 3]) catch { std.Malformed { .. } => return "" }
+    ip.text()
+}
+
+// Validate the whole origin before serializing it as a browser would. The URL
+// parser alone accepts paths, drops fragments and supplies a missing port.
+priv fn canonical_origin(raw: str, secure: bool) -> Option<str> {
+    if raw.contains("@") || raw.contains("#") || raw.contains("\\") || raw.ends_with(":") { return .None }
+    for c in raw.chars() { if c <= 32 || c >= 127 { return .None } }
+    let parts = raw.split("://")
+    if parts.len() != 2 || parts[1].contains("/") || parts[1].contains("?") { return .None }
+    let url = http.parse_url(raw) ?? return .None
+    if secure && url.scheme is .Http { return .None }
+    let scheme = if url.scheme is .Https { "https" } else { "http" }
+    let origin = "$scheme://${url.host}"
+    if url.port != http.default_port(url.scheme) { origin.push(":${url.port}") }
+    .Some(origin)
+}
+
+priv fn settings() -> Option<Settings> needs { std.sys.Env, Native } {
+    let mode = env("ENVIRONMENT", "development")
+    let production = mode == "production"
+    if !production && mode != "development" && mode != "test" { return .None }
+    let port = std.num.parse_u64(env("PORT", "8080")) ?? 0
+    let limit = std.num.parse_u64(env("MAX_IN_FLIGHT_REQUESTS", "64")) ?? 0
+    let .Some(origin) = canonical_origin(env("CANONICAL_ORIGIN", "http://localhost:$port"), production) else { return .None }
+    let provider = env("CONTACT_PROVIDER", "devnull")
+    let url = env("CONTACT_WEBHOOK_URL", "")
+    let token = env("CONTACT_WEBHOOK_TOKEN", "")
+    let secret = env("CSRF_SECRET", "")
+    let proxy = proxy_ip(env("TRUSTED_PROXY_CIDRS", ""))
+    let rate = std.num.parse_u64(env("CONTACT_RATE_LIMIT", "5")) ?? 0
+    let global_rate = std.num.parse_u64(env("CONTACT_GLOBAL_RATE_LIMIT", "100")) ?? 0
+    let timeout_ms = interval(env("CONTACT_DELIVERY_TIMEOUT", "8s"))
+    let window = interval(env("CONTACT_RATE_WINDOW", "1h"))
+    if production && (provider != "webhook" || proxy.is_empty()) { return .None }
+    if !production && secret.is_empty() { secret = secure_random() }
+    if port < 1 || port > 65535 || limit < 1 || limit > 4096 || secret.len() < 32 { return .None }
+    if provider == "webhook" {
+        if !safe_webhook_target(url, token) || (try http.parse_url(url)).is_err() { return .None }
+    } else if provider != "disabled" && provider != "devnull" { return .None }
+    if rate == 0 || global_rate == 0 || timeout_ms == 0 || timeout_ms > 10000 { return .None }
+    if window < 1000 || window % 1000 != 0 || window > 86400000 { return .None }
+    let form = ContactConfig {
+        origin, secret, provider, url, token, timeout_ms, rate, global_rate, window_seconds: window / 1000,
+    }
+    .Some(Settings { production, port: port.to_u16(), limit, proxy, form })
+}

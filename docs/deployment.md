@@ -1,6 +1,6 @@
 # Deployment guide
 
-The recommended first deployment is one small Docker host with Caddy in front of the blog. Caddy obtains and renews public TLS certificates; the Go container remains private on a fixed Docker network and runs read-only as a non-root user.
+The recommended first deployment is one small Docker host with Caddy in front of the blog. Caddy obtains and renews public TLS certificates; the Blood container remains private on a fixed Docker network and runs read-only as a non-root user.
 
 ```text
 Internet :80/:443 → Caddy 172.30.0.3 → blog 172.30.0.2:8080
@@ -132,4 +132,4 @@ For a rollback, check out a previously reviewed commit or tag and run the final 
 
 The image works on managed container platforms too. Set `ENVIRONMENT=production`, `CANONICAL_ORIGIN=https://rionlyu.com`, the contact settings, and a 32-byte-or-longer `CSRF_SECRET`. Configure `/healthz` as the health check.
 
-The platform will normally terminate TLS before forwarding HTTP to the container. Add only the platform’s documented proxy CIDRs to `TRUSTED_PROXY_CIDRS`; never use `0.0.0.0/0` or `::/0`. The proxy must replace client-supplied forwarding headers. Without that exact boundary, use the Caddy deployment above.
+The platform must terminate TLS and forward HTTP from one fixed IPv4 address. Set `TRUSTED_PROXY_CIDRS` to that address with a `/32` suffix. The Blood server checks the socket peer before accepting forwarded headers; the proxy must replace any forwarding headers supplied by the client. If the platform uses a pool of addresses or cannot guarantee that behavior, use the Caddy deployment above.
