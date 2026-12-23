@@ -1,0 +1,214 @@
+namespace blog
+
+priv struct PageSite {
+    priv origin: str
+    priv year: i32 = 0
+    priv copy: Map<str, str>
+    priv assets: Map<str, str>
+    priv projects: Vec<PageProject>
+}
+
+priv struct PageProject {
+    priv name: str
+    priv url: str
+    priv summary: str
+}
+
+priv struct PagePost {
+    priv title: str
+    priv slug: str
+    priv published: std.time.Date
+    priv updated: Option<std.time.Date>
+    priv summary: str
+    priv draft: bool
+    priv markdown: str
+}
+
+priv fn page_yaml(text: str) -> yaml.Doc fails { NotFound } {
+    yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) ?? fail NotFound {}
+}
+
+priv fn page_scalar(doc: yaml.Doc, node: yaml.NodeId, key: str) -> str fails { NotFound } {
+    let id = doc.get(node, key) ?? fail NotFound {}
+    if doc.is_null(id) { fail NotFound {} }
+    doc.as_str(id) ?? fail NotFound {}
+}
+
+priv fn page_text(path: str) -> str needs { std.sys.Fs } fails { NotFound } {
+    std.sys.Fs.read_text(path) ?? fail NotFound {}
+}
+
+// Authored URLs must be absolute HTTPS with no credentials. The configured
+// canonical origin may also use HTTP for local development, but has no path.
+priv fn page_url_ok(url: str, origin: bool) -> bool {
+    let start: u64 = if url.starts_with("https://") { 8 } else if origin && url.starts_with("http://") { 7 } else { return false }
+    let end = url.len()
+    for i in start..url.len() {
+        let c = url.byte(i)
+        if c <= 32 || c == 127 || c == '\\' || c == '"' || c == '<' || c == '>' { return false }
+        if c == '/' || c == '#' || c == '?' {
+            if origin { return false }
+            if end == url.len() { end = i }
+        }
+        if c == '%' && (i + 2 >= url.len() || !std.text.is_ascii_hexdigit(url.byte(i + 1)) || !std.text.is_ascii_hexdigit(url.byte(i + 2))) { return false }
+    }
+    let host = url[start..end]
+    if host.is_empty() || host.starts_with(":") || host.contains("@") || host.contains("%") { return false }
+    let colon = host.find(":") ?? host.len()
+    if host.starts_with("[") {
+        let bracket = host.find("]") ?? return false
+        if bracket < 3 || colon >= bracket { return false }
+        colon = bracket + 1
+    } else if host.contains("[") || host.contains("]") { return false }
+    if colon == host.len() { return true }
+    if host.byte(colon) != ':' { return false }
+    let port = host[colon + 1..host.len()]
+    for i in 0..port.len() { if !std.text.is_ascii_digit(port.byte(i)) { return false } }
+    let number = std.num.parse_u64(port) ?? return false
+    number <= 65535
+}
+
+priv fn page_section(doc: yaml.Doc, root: yaml.NodeId, section: str, required: str, optional: str, mut copy: Map<str, str>) fails { NotFound } {
+    let node = root
+    for key in section.split(".") { node = doc.get(node, key) ?? fail NotFound {} }
+    page_keys(doc, node, required, optional)?
+    for key in required.split(" ") {
+        let value = page_scalar(doc, node, key)?
+        if value.trim().is_empty() { fail NotFound {} }
+        copy.insert("$section.$key", move value)
+    }
+}
+
+priv fn page_projects_data(doc: yaml.Doc, list: yaml.NodeId) -> Vec<PageProject> fails { NotFound } {
+    if !(doc.kind(list) is .Seq) || doc.child_count(list) == 0 { fail NotFound {} }
+    let projects: Vec<PageProject> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..doc.child_count(list) {
+        let item = doc.at(list, i) ?? fail NotFound {}
+        page_keys(doc, item, "name url summary", "")?
+        let name = page_scalar(doc, item, "name")?.trim()
+        let url = page_scalar(doc, item, "url")?
+        let summary = page_scalar(doc, item, "summary")?.trim()
+        if name.is_empty() || summary.is_empty() || !page_url_ok(url, false) { fail NotFound {} }
+        if !seen.insert(std.text.lower(name)) { fail NotFound {} }
+        projects.push(PageProject { name, url, summary })
+    }
+    projects
+}
+
+// Only the manifest is needed here; asset bytes belong to the HTTP server.
+priv fn page_assets() -> Map<str, str> needs { std.sys.Fs } fails { NotFound } {
+    let manifest = page_text("web/assets/dist/manifest.json")?
+    let assets: Map<str, str> = std.json.decode(manifest) ?? fail NotFound {}
+    for key in ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg"] {
+        let file = assets.get(key)?
+        let dot = key.find(".")?
+        if !file.ends_with(key[dot..key.len()]) || file.starts_with(".") || file.contains("..") { fail NotFound {} }
+        for i in 0..file.len() {
+            let b = file.byte(i)
+            if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' { fail NotFound {} }
+        }
+    }
+    assets
+}
+
+priv fn page_site(origin: str) -> PageSite needs { std.sys.Fs } fails { NotFound } {
+    let base = if origin.ends_with("/") { origin[0..origin.len() - 1].clone() } else { origin.clone() }
+    if !page_url_ok(base, true) { fail NotFound {} }
+    let doc = page_yaml(page_text("content/site.yaml")?)?
+    let root = doc.root_id() ?? fail NotFound {}
+    page_keys(doc, root, "identity navigation footer labels pages projects", "")?
+    let sections = doc.get(root, "pages") ?? fail NotFound {}
+    page_keys(doc, sections, "home projects contact not_found error", "")?
+    let copy: Map<str, str> = Map.new()
+    page_section(doc, root, "identity", "name wordmark github", "", mut copy)?
+    page_section(doc, root, "navigation", "writing projects contact github", "", mut copy)?
+    page_section(doc, root, "footer", "contact rss github", "", mut copy)?
+    page_section(doc, root, "labels", "skip_content writing_home primary_navigation published_writing adjacent_articles honeypot feed_title published updated minute_read older_post newer_post heading_link", "", mut copy)?
+    page_section(doc, root, "pages.home", "title description heading", "body link_label", mut copy)?
+    page_section(doc, root, "pages.projects", "title description heading source_label", "body link_label", mut copy)?
+    page_section(doc, root, "pages.contact", "title description heading introduction name_label email_label message_label send_label success_heading success_body success_announcement unavailable form_expired request_too_large invalid_submission rate_limited delivery_failed", "body link_label", mut copy)?
+    page_section(doc, root, "pages.not_found", "title description heading body link_label", "", mut copy)?
+    page_section(doc, root, "pages.error", "title description heading body", "link_label", mut copy)?
+    if !page_url_ok(copy.get("identity.github")?, false) { fail NotFound {} }
+    let list = doc.get(root, "projects") ?? fail NotFound {}
+    PageSite { origin: base, copy, projects: page_projects_data(doc, list)?, assets: page_assets()? }
+}
+
+// Cardinality plus required keys is sufficient because the YAML parser rejects
+// duplicate keys. Optional fields still have to be explicitly recognized.
+priv fn page_keys(doc: yaml.Doc, node: yaml.NodeId, required: str, optional: str) fails { NotFound } {
+    if !(doc.kind(node) is .Map) { fail NotFound {} }
+    let keys = required.split(" ")
+    let count = keys.len()
+    for key in keys {
+        if doc.get(node, key).is_none() { fail NotFound {} }
+    }
+    if !optional.is_empty() {
+        for key in optional.split(" ") {
+            if doc.get(node, key).is_some() { count += 1 }
+        }
+    }
+    if count != doc.pair_count(node) { fail NotFound {} }
+}
+
+priv fn page_slug_valid(slug: str) -> bool {
+    let separator = true
+    for i in 0..slug.len() {
+        let c = slug.byte(i)
+        if std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) { separator = false }
+        else if c == '-' && !separator { separator = true }
+        else { return false }
+    }
+    !separator
+}
+
+priv fn parse_page_post(text: str) -> PagePost fails { NotFound } {
+    let data = text.replace("\r\n", "\n")
+    if !data.starts_with("---\n") { fail NotFound {} }
+    let divider = data.find_from("\n---\n", 4)?
+    let doc = page_yaml(data[4..divider])?
+    let root = doc.root_id() ?? fail NotFound {}
+    page_keys(doc, root, "title slug date", "updated summary draft")?
+    let title = page_scalar(doc, root, "title")?.trim()
+    let slug = page_scalar(doc, root, "slug")?
+    if title.is_empty() || !page_slug_valid(slug) { fail NotFound {} }
+    let date = page_scalar(doc, root, "date")?
+    let published = std.time.parse_date(date) ?? fail NotFound {}
+    let updated: Option<std.time.Date> = .None
+    if doc.get(root, "updated").is_some() {
+        let value = page_scalar(doc, root, "updated")?
+        if !value.is_empty() {
+            let modified = std.time.parse_date(value) ?? fail NotFound {}
+            if std.time.days_from_civil(modified) < std.time.days_from_civil(published) { fail NotFound {} }
+            updated = .Some(modified)
+        }
+    }
+    let summary = if doc.get(root, "summary").is_some() { page_scalar(doc, root, "summary")?.trim() } else { "" }
+    let draft = false
+    if doc.get(root, "draft") is .Some(id) { draft = doc.as_bool(id) ?? fail NotFound {} }
+    let markdown = data[divider + 5..data.len()].trim()
+    if markdown.is_empty() { fail NotFound {} }
+    PagePost { title, slug, published, updated, summary, draft, markdown }
+}
+
+priv fn page_posts() -> Vec<PagePost> needs { std.sys.Fs } fails { NotFound } {
+    let posts: Vec<PagePost> = []
+    let seen: Set<str> = Set.new()
+    let files = std.sys.Fs.list("content/posts") ?? fail NotFound {}
+    for file in files {
+        if !file.name.ends_with(".md") { continue }
+        if !(file.kind is .File) { fail NotFound {} }
+        let post = parse_page_post(page_text("content/posts/${file.name}")?)?
+        if !seen.insert(post.slug.clone()) { fail NotFound {} }
+        if !post.draft { posts.push(move post) }
+    }
+    if posts.is_empty() { fail NotFound {} }
+    posts.sort_by { a, b =>
+        let left = std.time.days_from_civil(a.published)
+        let right = std.time.days_from_civil(b.published)
+        if left == right { std.text.cmp(a.slug, b.slug) }
+        else if left > right { .Less } else { .Greater }
+    }
+    posts
+}

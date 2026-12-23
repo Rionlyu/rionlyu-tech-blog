@@ -10,11 +10,27 @@ function init() {
   window.htmx = htmx;
 
   document.body.addEventListener("htmx:beforeSwap", (event) => {
-    const response = event.detail.xhr;
-    if (response.getResponseHeader("X-Contact-Fragment") === "1" && response.status >= 400) {
+    const { xhr, requestConfig, target } = event.detail;
+    if (xhr.getResponseHeader("X-Contact-Fragment") === "1" && xhr.status >= 400) {
       event.detail.shouldSwap = true;
       event.detail.isError = false;
+      return;
     }
+
+    // A transport 413 precedes the form handler. Never swap its response body.
+    if (xhr.status !== 413 || requestConfig?.verb !== "post" || requestConfig.path !== "/contact") return;
+    const form = requestConfig.elt;
+    if (!form?.matches("#contact-form-region > form.contact-form") || target !== form.parentElement) return;
+    event.detail.shouldSwap = false;
+    event.detail.isError = false;
+    form.reset();
+    const alert = form.querySelector('[role="alert"]') ?? document.createElement("p");
+    alert.className = "form-error";
+    alert.setAttribute("role", "alert");
+    alert.tabIndex = -1;
+    alert.textContent = "That submission is too large.";
+    form.prepend(alert);
+    alert.focus();
   });
 
   document.body.addEventListener("htmx:afterSwap", () => {

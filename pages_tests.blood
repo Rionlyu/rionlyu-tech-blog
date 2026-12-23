@@ -1,0 +1,279 @@
+namespace blog
+
+priv fn rendered_page(pages: Vec<Page>, path: str) -> Page fails { NotFound } {
+    for page in pages {
+        if page.path == path { return page.clone() }
+    }
+    fail NotFound {}
+}
+
+test "writing page uses real content sorted by date and the manifest" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test")
+        let home = rendered_page(pages, "/")?
+        assert home.mime == "text/html; charset=utf-8"
+        assert home.structured == ""
+        assert home.body.contains("<title>Writing — Rionlyu</title>")
+        assert home.body.contains("<link rel=\"canonical\" href=\"https://example.test/\">")
+        assert home.body.contains("<a href=\"/\" aria-current=\"page\">Writing</a>")
+        assert home.body.contains("<time datetime=\"2026-07-22\">July 22, 2026</time>")
+        assert home.body.contains("post-title-semantic\">The acknowledgement is the durability boundary</span>")
+        assert home.body.contains("post-title-visual\" aria-hidden=\"true\"></span>")
+        assert home.body.split("data-pretext-title").len() == pages.len() - 6
+        assert home.body.find("/posts/rewriting-rionlyu-in-blood")? < home.body.find("/posts/acknowledgement-durability-boundary")?
+        let newest = home.body.find("/posts/acknowledgement-durability-boundary")?
+        let middle = home.body.find("/posts/debug-kubernetes-job-never-starts")?
+        let oldest = home.body.find("/posts/crash-test-file-backed-go-queue")?
+        assert newest < middle && middle < oldest
+        let manifest: Map<str, str> = std.json.decode(std.sys.Fs.read_text("web/assets/dist/manifest.json")?)?
+        assert home.body.contains("/assets/${manifest.get("site.css")?}")
+        assert home.body.contains("/assets/${manifest.get("titles.js")?}")
+        assert !home.body.contains("/assets/contact.")
+    }
+}
+
+test "projects, contact shell and noindex not-found have independent chrome" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test/")
+        let projects = rendered_page(pages, "/projects")?.body
+        assert projects.contains("<title>Projects — Rionlyu</title>")
+        assert projects.contains("<a href=\"/projects\" aria-current=\"page\">")
+        assert projects.contains("<h2 class=\"project-name\">spoold</h2>")
+        assert projects.contains("class=\"project-source\" href=\"https://github.com/Rionlyu/kube-job-doctor\">View source ↗</a>")
+        assert !projects.contains("<script")
+        let contact = rendered_page(pages, "/contact")?.body
+        assert contact.contains("<link rel=\"canonical\" href=\"https://example.test/contact\">")
+        assert contact.contains("href=\"/contact\" aria-current=\"page\"")
+        assert contact.contains("class=\"contact-page shell\" data-duck-icon=\"/assets/duck-icon.")
+        assert contact.contains("<script defer src=\"/assets/contact.")
+        assert !contact.contains("<form") && contact.split("%%FORM%%").len() == 2
+        let missing = rendered_page(pages, "/404")?.body
+        assert missing.contains("<meta name=\"robots\" content=\"noindex, nofollow\">")
+        assert missing.contains("<h1 class=\"page-title\">Nothing here.</h1>")
+        assert missing.contains("<a href=\"/\">Return to writing</a>")
+        assert !missing.contains("aria-current=")
+    }
+}
+
+test "published articles include GFM, stable heading links, metadata and real neighbors" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test")
+        let first = rendered_page(pages, "/posts/acknowledgement-durability-boundary")?
+        assert first.body.contains("<h1 class=\"article-title\">The acknowledgement is the durability boundary</h1>")
+        assert first.body.contains("<span>3 min read</span>")
+        assert first.body.contains("<h2 id=\"the-dangerous-interval\"><a class=\"heading-anchor\" href=\"#the-dangerous-interval\" aria-label=\"Copy link to this section\">#</a>The dangerous interval</h2>")
+        assert first.body.contains("<ol>\n<li>the server accepts the bytes;</li>")
+        assert first.body.contains("<code>202 Accepted</code>")
+        assert first.body.contains("<a href=\"https://github.com/Rionlyu/spoold\">spoold</a>")
+        assert first.body.contains("<meta property=\"og:type\" content=\"article\">")
+        assert first.body.contains("<meta property=\"article:published_time\" content=\"2026-07-22T00:00:00Z\">")
+        assert !first.body.contains("article:modified_time")
+        assert first.body.contains("<script type=\"application/ld+json\">${first.structured}</script>")
+        assert first.structured.contains("\"@type\":\"BlogPosting\"")
+        assert first.structured.contains("\"name\":\"Beniamin Kmieć\"")
+        assert first.structured.contains("\"mainEntityOfPage\":\"https://example.test${first.path}\"")
+        let rewrite = rendered_page(pages, "/posts/rewriting-rionlyu-in-blood")?
+        assert rewrite.body.contains(first.path) && rewrite.body.contains("Older post</span>")
+        assert first.body.contains("Older post</span>") && first.body.contains("Newer post</span>")
+        assert first.body.contains(rewrite.path)
+        let second = rendered_page(pages, "/posts/debug-kubernetes-job-never-starts")?
+        assert second.body.contains("<table>") && second.body.contains("<th>Failure area</th>")
+        assert second.body.contains("class=\"language-sh\"") && second.body.contains("&lt;workload-name&gt;")
+        assert second.body.contains("<blockquote>")
+        assert second.body.contains("/posts/crash-test-file-backed-go-queue\"><span class=\"eyebrow\">Older post")
+        assert second.body.contains("${first.path}\"><span class=\"eyebrow\">Newer post")
+        let last = rendered_page(pages, "/posts/crash-test-file-backed-go-queue")?
+        assert last.body.contains("<pre><code class=\"language-go\">func writeFull(")
+        assert !last.body.contains("Older post</span>") && last.body.contains("Newer post</span>")
+        assert !last.body.contains("<script defer")
+    }
+}
+
+test "RSS sitemap robots and snapshot paths use the configured origin" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test")
+        assert pages.len() >= 11
+        let feed = rendered_page(pages, "/rss.xml")?
+        assert feed.mime == "application/rss+xml; charset=utf-8"
+        assert feed.body.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+        assert feed.body.contains("<title>Rionlyu — Writing</title>")
+        assert feed.body.contains("<atom:link href=\"https://example.test/rss.xml\" rel=\"self\" type=\"application/rss+xml\"")
+        assert feed.body.contains("<pubDate>Wed, 22 Jul 2026 00:00:00 +0000</pubDate>")
+        assert feed.body.contains("<guid isPermaLink=\"true\">https://example.test/posts/acknowledgement-durability-boundary</guid>")
+        assert feed.body.split("<item>").len() == pages.len() - 6
+        let sitemap = rendered_page(pages, "/sitemap.xml")?
+        assert sitemap.mime == "application/xml; charset=utf-8"
+        assert sitemap.body.contains("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+        assert sitemap.body.contains("<loc>https://example.test/contact</loc>")
+        assert sitemap.body.contains("<lastmod>2026-07-08</lastmod>")
+        assert !sitemap.body.contains("/404") && sitemap.body.split("<loc>").len() == pages.len() - 3
+        let robots = rendered_page(pages, "/robots.txt")?
+        assert robots.mime == "text/plain; charset=utf-8"
+        assert robots.body == "User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap.xml\n"
+        for page in pages {
+            if page.path.starts_with("/posts/") {
+                assert feed.body.contains("<link>https://example.test${page.path}</link>")
+                assert sitemap.body.contains("<loc>https://example.test${page.path}</loc>")
+            } else { assert page.structured.is_empty() }
+        }
+    }
+}
+
+test "contact insertion is unique even if authored copy names the placeholder" {
+    let site = provide { std.sys.Host } { std.sys.Fs.read_text("content/site.yaml")? }
+    let manifest = provide { std.sys.Host } { std.sys.Fs.read_text("web/assets/dist/manifest.json")? }
+    provide { std.sys.MemFs } {
+        let copy = site.replace("Contact — Rionlyu", "Contact %%FORM%%")
+        let pages = fixture_snapshot(copy, manifest, fixture_post("test", "2025-01-01", "updated: 2026-01-01\n"))?
+        let contact = rendered_page(pages, "/contact")?
+        assert contact.body.split("%%FORM%%").len() == 2
+        assert contact.body.contains("© 2026 ")
+        let article = rendered_page(pages, "/posts/test")?
+        assert article.body.contains("<span>1 min read</span>")
+        assert !article.body.contains("article-deck")
+        assert article.body.contains("Technical writing by Beniamin")
+        assert load_pages("http://localhost:8080").len() == pages.len()
+        for origin in ["javascript:bad", "https://bad@host", "https://", "https://host/path", "https://host\nInjected"] {
+            assert load_pages(origin).is_empty()
+        }
+    }
+}
+
+priv fn fixture_post(slug: str, date: str, extra: str) -> str {
+    "---\ntitle: A valid post\nslug: $slug\ndate: $date\n${extra}---\nSome text."
+}
+
+test "malformed front matter dates slugs and empty bodies are rejected even for drafts" {
+    let good = fixture_post("working-2", "2024-02-29", "")
+    let valid = parse_page_post(good.replace("\n", "\r\n"))?
+    assert !valid.draft && valid.summary.is_empty()
+    for slug in ["Bad", "-first", "last-", "two--hyphens", "x/y", "foo.bar", "a_b", "a b", "ź", ""] {
+        let result = try parse_page_post(fixture_post(slug, "2026-01-01", "draft: true\n"))
+        assert result.is_err()
+    }
+    for date in ["2026-02-29", "2025-2-2", "2020-04-31", "2025-01-01T10:00:00Z"] {
+        let result = try parse_page_post(fixture_post("post", date, ""))
+        assert result.is_err()
+    }
+    for extra in ["tags: [bad]\n", "draft: possibly\n", "date: 2024-02-29\n", "updated: 2023-12-01\n", "updated: 2025-02-29\n", "summary: [1, 2]\n"] {
+        let result = try parse_page_post(fixture_post("post", "2024-02-29", extra))
+        assert result.is_err()
+    }
+    for text in ["Body only", "---\n---\nBody", good.replace("A valid post", "  "), good.replace("Some text.", " \n  ")] {
+        let result = try parse_page_post(text)
+        assert result.is_err()
+    }
+}
+
+test "empty inventory, unpublished inventory and duplicate slugs fail atomically" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("content/posts")?
+        let empty = try page_posts()
+        assert empty.is_err()
+        std.sys.write_text("content/posts/a.md", fixture_post("same", "2026-01-01", "draft: true\n"))?
+        let drafts = try page_posts()
+        assert drafts.is_err()
+        std.sys.write_text("content/posts/b.md", fixture_post("same", "2026-01-02", ""))?
+        let clash = try page_posts()
+        assert clash.is_err()
+        std.sys.write_text("content/posts/a.md", fixture_post("later", "2026-01-02", ""))?
+        std.sys.write_text("content/posts/x.md", fixture_post("hidden", "2026-02-01", "draft: true\n"))?
+        std.sys.write_text("content/posts/c.txt", "not Markdown")?
+        let posts = page_posts()?
+        assert posts.len() == 2 && posts[0].slug == "later" && posts[1].slug == "same"
+    }
+}
+
+priv fn fixture_snapshot(site: str, manifest: str, post: str) -> Vec<Page> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("content/posts")?
+    std.sys.Fs.make_dir_all("web/assets/dist")?
+    std.sys.write_text("content/site.yaml", site)?
+    std.sys.write_text("web/assets/dist/manifest.json", manifest)?
+    std.sys.write_text("content/posts/fixture.md", post)?
+    load_pages("https://example.test")
+}
+
+test "unknown or unsafe site fields, bad asset references, or any invalid post reject the snapshot" {
+    let site = provide { std.sys.Host } { std.sys.Fs.read_text("content/site.yaml")? }
+    let manifest = provide { std.sys.Host } { std.sys.Fs.read_text("web/assets/dist/manifest.json")? }
+    let post = fixture_post("one", "2025-01-01", "")
+    provide { std.sys.MemFs } {
+        assert load_pages("https://example.test").is_empty()
+        assert fixture_snapshot(site, manifest, post)?.len() == 8
+        for bad in [
+            site.replace("name: spoold", "name: KUBE-JOB-DOCTOR"),
+            site.replace("name: spoold", "name: ''"),
+            site.replace("github: https://", "github: http://"),
+            site.replace("url: https://", "url: javascript:"),
+            site.replace("url: https://", "url: https://user@"),
+            site.replace("url: https://", "url: https:///"),
+            site.replace("wordmark: Rionlyu", "wordmark: '   '"),
+            site.replace("skip_content:", "wrong_key:"),
+            site.replace("heading: Writing", "heading: Writing\n    extra: unexpected"),
+            site.replace("identity:", "extra: unknown\nidentity:"),
+        ] {
+            assert fixture_snapshot(bad, manifest, post)?.is_empty()
+        }
+        for bad in ["{}", "invalid", manifest.replace("site.css", "absent.css"), manifest.replace("titles.", "../titles."), manifest.replace("site.", "invalid/site.")] {
+            assert fixture_snapshot(site, bad, post)?.is_empty()
+        }
+        std.sys.write_text("content/posts/broken.md", "no front matter")?
+        assert fixture_snapshot(site, manifest, post)?.is_empty()
+    }
+}
+
+test "safe GFM keeps formatting and unique fragments but never raw HTML, active URLs, images or controls" {
+    let body = page_markdown("""
+        # No extra top heading
+        ## Repeat
+        ## Repeat
+        ### 中文
+        #### With *emphasis*
+
+        Hello <script>alert(1)</script> [bad](JaVaScRiPt:alert) [unsafe](javascript&#58;alert) ![tracking](https://other.example/pixel) [link](/safe?q=1&b=2) ~~gone~~
+
+        - [x] Done
+
+        ```go+invalid
+        <b>literal code</b>
+        ```
+        """, "Copy")
+    assert !body.contains("<script") && !body.contains("<h1")
+    assert !body.contains("<img") && !body.contains("<input")
+    assert !std.text.lower(body).contains("href=\"javascript:")
+    assert !body.contains("class=\"language-go+invalid\"")
+    assert body.contains("&lt;b&gt;literal code&lt;/b&gt;")
+    assert body.contains("<a href=\"/safe?q=1&amp;b=2\">link</a>")
+    assert body.contains("<del>gone</del>")
+    assert body.contains("href=\"#repeat\"") && body.contains("href=\"#repeat-1\"")
+    assert body.split("class=\"heading-anchor\"").len() == 5
+}
+
+test "dynamic article data is escaped independently in HTML, RSS and CSP-ready JSON" {
+    let site = provide { std.sys.Host } { std.sys.Fs.read_text("content/site.yaml")? }
+    let manifest = provide { std.sys.Host } { std.sys.Fs.read_text("web/assets/dist/manifest.json")? }
+    let title = "Hi </script><script>bad()</script> & \"quotes\""
+    let text = "---\ntitle: '$title'\nslug: special\ndate: 2024-02-29\nupdated: 2025-01-03\nsummary: 'A & B < C'\n---\n## Test\n\nSome words."
+    provide { std.sys.MemFs } {
+        let copy = site.replace("Copy link to this section", "Copy & \"test\"").replace("Beniamin Kmieć", "A & B")
+        let pages = fixture_snapshot(copy, manifest, text)?
+        let article = rendered_page(pages, "/posts/special")?
+        assert article.body.contains("<span>Updated <time datetime=\"2025-01-03\">January 3, 2025</time></span>")
+        assert article.body.contains("article:modified_time\" content=\"2025-01-03T00:00:00Z\"")
+        assert article.body.contains("aria-label=\"Copy &amp; &#34;test&#34;\"")
+        assert article.body.contains("A &amp; B &lt; C") && !article.body.contains("<script>bad")
+        assert !article.body.contains("article-pagination")
+        assert !article.structured.contains("<")
+        let json = std.json.Cursor.new(article.structured)
+        assert json.field("headline")?.as_str()? == title
+        assert json.field("dateModified")?.as_str()? == "2025-01-03"
+        assert json.field("wordCount")?.as_u64()? == 4
+        assert json.field("author")?.field("name")?.as_str()? == "A & B"
+        assert article.body.contains("<script type=\"application/ld+json\">${article.structured}</script>")
+        let feed = rendered_page(pages, "/rss.xml")?
+        assert feed.body.contains("<description>A &amp; B &lt; C</description>")
+        assert feed.body.contains("<pubDate>Thu, 29 Feb 2024 00:00:00 +0000</pubDate>")
+        let sitemap = rendered_page(pages, "/sitemap.xml")?
+        assert sitemap.body.contains("<lastmod>2025-01-03</lastmod>")
+    }
+}

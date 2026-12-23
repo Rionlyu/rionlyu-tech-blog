@@ -1,0 +1,320 @@
+namespace blog
+
+priv const CONTACT_NOW: u64 = 1700000000
+priv const CONTACT_TYPE: str = "application/x-www-form-urlencoded"
+
+priv fn contact_test_config() -> ContactConfig {
+    ContactConfig {
+        origin: "http://localhost:8080", secret: "0123456789abcdef0123456789abcdef",
+        provider: "devnull", url: "", token: "", timeout_ms: 100,
+        rate: 5, global_rate: 100, window_seconds: 3600,
+    }
+}
+
+priv fn contact_open(mut state: ContactState, cfg: ContactConfig) -> ContactResult needs { Native } {
+    contact(mut state, cfg, false, "", "", "", "192.0.2.1", CONTACT_NOW)
+}
+
+priv fn contact_pair(res: ContactResult) -> str {
+    assert res.cookie.starts_with("rionlyu_csrf=")
+    res.cookie.split(";")[0].clone()
+}
+
+priv fn contact_token(res: ContactResult) -> str {
+    contact_pair(res).split("=")[1].clone()
+}
+
+test "contact serves the accessible form with a two-hour scoped CSRF cookie" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let token = contact_token(page)
+        assert page.status == 200
+        assert token.len() == 87
+        assert page.cookie.contains("Path=/contact")
+        assert page.cookie.contains("Expires=Wed, 15 Nov 2023 00:13:20 GMT")
+        assert page.cookie.contains("Max-Age=7200")
+        assert page.cookie.contains("HttpOnly") && page.cookie.contains("SameSite=Strict")
+        assert !page.cookie.contains("Secure")
+        assert page.html.starts_with(r#"<div class="contact-form-region" id="contact-form-region" tabindex="-1">"#)
+        assert page.html.contains("name=\"_csrf\" value=\"$token\"")
+        assert page.html.contains(">Contact</h1>")
+        assert page.html.contains(r#"action="/contact" method="post""#)
+        assert page.html.contains(r##"hx-post="/contact" hx-target="#contact-form-region" hx-swap="outerHTML" hx-disabled-elt="find button""##)
+        assert page.html.contains(r#"name="website" type="text" tabindex="-1" autocomplete="off""#)
+        assert !page.html.contains("data-contact-success") && !page.html.contains("<!doctype")
+        cfg.origin = "https://example.test"
+        let secure = contact_open(mut state, cfg)
+        assert secure.cookie.contains("; Secure")
+    }
+}
+
+test "contact reuses only an authentic unexpired cookie and fails closed on a short key" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let pair = contact_pair(page)
+        let cookie = "unrelated=123; $pair; b=2"
+        let next = contact(mut state, cfg, false, cookie, "", "", "", CONTACT_NOW + 7199)
+        assert next.cookie.is_empty() && next.html == page.html
+        let expired = contact(mut state, cfg, false, pair, "", "", "", CONTACT_NOW + 7200)
+        assert contact_pair(expired) != pair
+        for bad in ["$pair; $pair", "not_$pair", "${pair}x", "rionlyu_csrf=${std.text.repeat("é", 43)}."] {
+            let rotated = contact(mut state, cfg, false, bad, "", "", "", CONTACT_NOW)
+            assert !rotated.cookie.is_empty()
+        }
+        cfg.secret = ""
+        let failed = contact_open(mut state, cfg)
+        assert failed.status == 500 && failed.cookie.is_empty() && !failed.html.contains("<form")
+    }
+}
+
+priv fn contact_post(mut state: ContactState, cfg: ContactConfig, page: ContactResult, data: str) -> ContactResult needs { Native } {
+    contact(mut state, cfg, true, contact_pair(page), CONTACT_TYPE, "_csrf=${contact_token(page)}&$data", "192.0.2.1", CONTACT_NOW)
+}
+
+priv const CONTACT_TEST_DATA: str = "name=Test&email=a%40example.test&message=hello&website="
+
+test "contact rejects malformed, wrong-type and oversized bodies before checking CSRF" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        for media in ["", "application/json", "text/plain", "${CONTACT_TYPE}x", "$CONTACT_TYPE; broken", "$CONTACT_TYPE; charset="] {
+            let res = contact(mut state, cfg, true, contact_pair(page), media, "", "", CONTACT_NOW)
+            assert res.status == 400 && res.html.contains("The form submission is invalid.")
+            assert res.cookie.is_empty()
+        }
+        for data in ["name=a%", "name=%zz", "name=x;y", "%GG=value"] {
+            let res = contact_post(mut state, cfg, page, data)
+            assert res.status == 400 && res.html.contains("role=\"alert\"")
+        }
+        let large = contact_post(mut state, cfg, page, std.text.repeat("a", 65536))
+        assert large.status == 413 && large.html.contains("That submission is too large.")
+    }
+}
+
+test "contact rotates a failed double submit, never accepting a new cookie in the same request" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let pair = contact_pair(page)
+        let token = contact_token(page)
+        let name = "%3CMay%3E+%26+%22June%22"
+        let private_data = "name=$name&email=private%40example.test&message=SECRET&website=spam"
+        for cookie in ["", pair.clone(), "${pair}x", "rionlyu_csrf=invalid"] {
+            let submitted = if cookie == pair { "wrong" } else { token }
+            let result = contact(mut state, cfg, true, cookie, CONTACT_TYPE, "_csrf=$submitted&$private_data", "a", CONTACT_NOW)
+            assert result.status == 403 && result.html.contains("Your form expired.")
+            assert !result.cookie.is_empty() && result.html.contains(contact_token(result))
+            assert contact_token(result) != token
+            assert result.html.contains("&lt;May&gt; &amp; &quot;June&quot;")
+            assert !result.html.contains("<May>") && !result.html.contains("private") && !result.html.contains("SECRET")
+        }
+        let expired = contact(mut state, cfg, true, pair, CONTACT_TYPE, "_csrf=$token&$CONTACT_TEST_DATA", "a", CONTACT_NOW + 7200)
+        assert expired.status == 403 && !expired.cookie.is_empty()
+        cfg.secret = std.text.repeat("y", 32)
+        assert contact_post(mut state, cfg, page, CONTACT_TEST_DATA).status == 403
+    }
+}
+
+test "contact requires five singleton decoded fields before the honeypot can drop a submission" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        for data in ["$CONTACT_TEST_DATA&%6Eame=other", "$CONTACT_TEST_DATA&_csrf=x", "$CONTACT_TEST_DATA&admin=1", "name=Valid&email=a&message=m", "name=Valid&website=spam&message=m"] {
+            let res = contact_post(mut state, cfg, page, data)
+            assert res.status == 400 && res.html.contains("submission is invalid")
+            assert !res.html.contains("other") && res.cookie.is_empty()
+        }
+        let no_token = contact(mut state, cfg, true, contact_pair(page), CONTACT_TYPE, CONTACT_TEST_DATA, "a", CONTACT_NOW)
+        assert no_token.status == 403
+        let spam = contact_post(mut state, cfg, page, "name=&email=&message=&website=bot")
+        assert spam.status == 204 && spam.html.is_empty() && spam.cookie.is_empty()
+        assert state.clients.is_empty()
+    }
+}
+
+test "contact reports every field error, retaining only an escaped and validated name" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let empty = contact_post(mut state, cfg, page, "name=+&email=&message=%C2%A0&website=+")
+        assert empty.status == 422 && empty.cookie.is_empty()
+        assert empty.html.contains("Enter your name.") && empty.html.contains("Enter your email address.")
+        assert empty.html.contains("Write a short message.")
+        for key in ["name", "email", "message"] {
+            assert empty.html.contains("aria-invalid=\"true\" aria-describedby=\"$key-error\"")
+            assert empty.html.contains("class=\"field-error\" id=\"$key-error\"")
+        }
+        let data = "name=%C2%A0O%27Hara+%3C%26%3E+&email=bad+address&message=SECRET&website="
+        let res = contact_post(mut state, cfg, page, data)
+        assert res.status == 422 && res.html.contains("Enter a valid email address.")
+        assert res.html.contains("value=\"O&#39;Hara &lt;&amp;&gt;\"")
+        assert !res.html.contains("bad address") && !res.html.contains("SECRET")
+        assert !res.html.contains("name-error") && !res.html.contains("message-error")
+        assert res.html.contains(contact_token(page))
+        let invalid = contact_post(mut state, cfg, page, "name=Unsafe%0AName&email=x%40test&message=test%C2%80msg&website=")
+        assert invalid.status == 422 && !invalid.html.contains("Unsafe")
+        assert invalid.html.contains("Your name contains an unsupported character.")
+        assert invalid.html.contains("Your message contains an unsupported character.")
+        assert state.clients.is_empty()
+    }
+}
+
+test "contact disabled is explicit on GET and only after validation on POST" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        cfg.provider = "disabled"
+        let page = contact_open(mut state, cfg)
+        assert page.status == 200 && page.html.contains("Contact is not configured on this deployment.")
+        assert page.html.contains(r#"type="submit" disabled>Send</button>"#)
+        let invalid = contact_post(mut state, cfg, page, "name=&email=&message=&website=")
+        assert invalid.status == 422 && invalid.html.contains("disabled>Send")
+        let res = contact_post(mut state, cfg, page, CONTACT_TEST_DATA)
+        assert res.status == 503 && res.html.contains("Contact is not configured on this deployment.")
+        assert !res.html.contains("data-contact-success") && state.clients.is_empty()
+    }
+}
+
+test "contact personal and global fixed windows count only eligible attempts and report seconds" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        cfg.rate = 1
+        cfg.global_rate = 2
+        cfg.window_seconds = 60
+        let page = contact_open(mut state, cfg)
+        let pair = contact_pair(page)
+        let data = "_csrf=${contact_token(page)}&$CONTACT_TEST_DATA"
+        assert contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "one", CONTACT_NOW).status == 200
+        let personal = contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "one", CONTACT_NOW + 12)
+        assert personal.status == 429 && personal.retry_after == 48
+        assert personal.html.contains("Too many messages were sent from this connection.")
+        assert !personal.html.contains("data-contact-success") && !personal.html.contains("example.test")
+        assert contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "two", CONTACT_NOW + 45).status == 200
+        let global_limit = contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "three", CONTACT_NOW + 59)
+        assert global_limit.status == 429 && global_limit.retry_after == 1
+        assert !state.clients.contains("one") && !state.clients.contains("two")
+        assert contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "one", CONTACT_NOW + 60).status == 200
+        let still_blocked = contact(mut state, cfg, true, pair, CONTACT_TYPE, data, "two", CONTACT_NOW + 60)
+        assert still_blocked.status == 429 && still_blocked.retry_after == 45
+    }
+}
+
+test "contact limiter caps distinct clients and admits new ones only after expiry" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        cfg.global_rate = 10000
+        cfg.window_seconds = 100
+        for i in 0..4096 {
+            assert contact_limit(mut state, cfg, "key$i", i % 10) == 0
+        }
+        assert contact_limit(mut state, cfg, "another", 91) == 9
+        assert contact_limit(mut state, cfg, "key0", 91) == 0
+        assert state.clients.len() == 4096
+        assert contact_limit(mut state, cfg, "another", 100) == 0
+        assert state.clients.len() < 4096
+    }
+}
+
+test "contact failed provider attempt has no success, consumes quota and exposes no sensitive data" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        cfg.rate = 1
+        cfg.provider = "webhook"
+        cfg.token = "sensitive-token"
+        cfg.url = ""
+        let page = contact_open(mut state, cfg)
+        let res = contact_post(mut state, cfg, page, CONTACT_TEST_DATA)
+        assert res.status == 502 && res.html.contains("The message could not be sent. Please try again.")
+        assert !res.html.contains("data-contact-success") && res.html.contains("value=\"Test\"")
+        assert !res.html.contains(cfg.token) && !res.html.contains("example.test") && !res.html.contains("hello")
+        let limited = contact_post(mut state, cfg, page, CONTACT_TEST_DATA)
+        assert limited.status == 429 && limited.retry_after == 3600
+    }
+}
+
+test "contact devnull success replaces the form with an accessible per-submission thank you" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let media = "Application/X-Www-Form-Urlencoded; charset=\"UTF-8\""
+        let data = "_csrf=${contact_token(page)}&n%61me=%C2%A0Test+&email=reader%2Btest%40example.test&message=one%0D%0Atwo%09%26%3D&website=%E3%80%80"
+        let res = contact(mut state, cfg, true, contact_pair(page), media, data, "one", CONTACT_NOW)
+        assert res.status == 200 && res.retry_after == 0 && res.cookie.is_empty()
+        assert res.html.starts_with(r#"<div class="contact-form-region" id="contact-form-region" tabindex="-1">"#)
+        assert res.html.contains("data-contact-success=\"") && !res.html.contains("data-contact-success=\"\"")
+        assert res.html.contains("<h1>Thank you.</h1>") && res.html.contains("I’ll get back to you by email.")
+        assert res.html.contains(r#"role="status" aria-live="polite">Message sent successfully."#)
+        assert !res.html.contains("<form") && !res.html.contains(">Contact</h1>") && !res.html.contains("<!doctype")
+        assert !res.html.contains(contact_token(page)) && !res.html.contains("example.test")
+        let another = contact_post(mut state, cfg, page, CONTACT_TEST_DATA)
+        assert another.status == 200 && another.html != res.html
+    }
+}
+
+test "contact uses the wire byte limit independently of Unicode character limits" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let name = std.text.repeat("ą", 100)
+        let email = "${std.text.repeat("a", 241)}%40example.test"
+        let message = std.text.repeat("猫", 5000)
+        let data = "name=$name&email=$email&message=$message&website="
+        let ok = contact_post(mut state, cfg, page, data)
+        assert ok.status == 200
+        let bad = contact_post(mut state, cfg, page, "name=${name}x&email=x$email&message=${message}x&website=")
+        assert bad.status == 422 && !bad.html.contains(name)
+        assert bad.html.contains("Keep your name under 100 characters.")
+        assert bad.html.contains("Enter a valid email address.")
+        assert bad.html.contains("Keep your message under 5,000 characters.")
+        let prefix = "_csrf=${contact_token(page)}&$CONTACT_TEST_DATA"
+        let exact = "$prefix${std.text.repeat("z", 65536 - prefix.len())}"
+        let pair = contact_pair(page)
+        assert contact(mut state, cfg, true, pair, CONTACT_TYPE, exact, "a", CONTACT_NOW).status == 204
+        assert contact(mut state, cfg, true, pair, CONTACT_TYPE, "${exact}z", "a", CONTACT_NOW).status == 413
+    }
+}
+
+test "contact email is exactly one bare mailbox without address or header decorations" {
+    for email in ["Ben <b@example.test>", "x", "x@@y", "@mail.test", "me@", ".x@mail.test", "x..x@mail.test", "x@mail..test", "x@-mail", "x@[not-ip]", "a@b,other@c", "a@test\r\nBcc: other@test"] {
+        assert !contact_email_error(email, false).is_empty()
+    }
+    for email in ["one+two@example.test", "o'hara@local", "żółw@example.test", "one@[127.0.0.1]"] {
+        assert contact_email_error(email, false).is_empty()
+    }
+}
+
+test "contact encoded invalid UTF-8 cannot be delivered or echoed" {
+    provide { Native } {
+        let state = ContactState.new()
+        let cfg = contact_test_config()
+        let page = contact_open(mut state, cfg)
+        let result = contact_post(mut state, cfg, page, "name=hidden%FF&email=a%40b%FE&message=SECRET%80&website=")
+        assert result.status == 422
+        assert !result.html.contains("hidden%FF") && !result.html.contains("SECRET")
+        for field in ["name-error", "email-error", "message-error"] {
+            assert result.html.contains("aria-describedby=\"$field\"")
+        }
+        assert state.clients.is_empty()
+    }
+}
+
+test "contact Content-Type accepts charset parameters, rejects malformed or contradictory options" {
+    assert contact_media_type("APPLICATION/X-WWW-FORM-URLENCODED; charset=utf-8")
+    assert !contact_media_type("$CONTACT_TYPE; charset=utf-8; CHARSET=ascii")
+    assert !contact_media_type("$CONTACT_TYPE; p=é")
+    assert !contact_media_type("$CONTACT_TYPE; p=\"a\"b\"")
+    assert !contact_media_type("$CONTACT_TYPE\r\n")
+}

@@ -1,0 +1,62 @@
+namespace blog
+
+priv fn serve(cfg: Settings, site: Snapshot) -> bool
+    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, Native } fails { std.sys.IoError }
+{
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { signals.close() ?? () }
+    let pool = http.WorkerPool.new(http.WorkerConfig {
+        offload: http.OffloadOptions { max_in_flight: std.num.min(cfg.limit, 4) },
+        workers: 1,
+    }) catch { http.WorkerLimitExceeded { .. } => return false }
+    defer pool.release()
+    let state = std.sync.Mutex.new(ContactState.new())
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig {
+        addr: if cfg.production { 0 } else { http.LOOPBACK }, port: cfg.port,
+        config: http.Config { max_body: 65536, max_chunked_wire: 131072, read_progress_ms: 10000, write_ms: 15000, max_requests: 250 },
+        max_conns: cfg.limit, drain_ms: 11000,
+    })?
+    defer handle.release()
+    run_site(move server, cfg, site, state, pool, signals)
+}
+
+priv fn run_site(move server: http.BoundServer, cfg: Settings, site: Snapshot, state: std.sync.Mutex<ContactState>, pool: http.WorkerPool, signals: std.sys.SignalWatcher) -> bool
+    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, Native }
+{
+    provide { http.SseHub.None, Forms(cfg, site.form, state) } {
+        scope {
+            let workers = fork { pool.run() }
+            defer pool.close()
+            let ok = provide { http.WorkerLane.FromPool(pool), PublicRoutes(cfg, site), http.Ticker.None, http.PipeLane.None, Ingress(cfg.proxy) } {
+                try {
+                    server.run_on_signals(signals)?
+                    true
+                } catch { std.sys.IoError { .. } => false, conflict => { let _ = conflict; false } }
+            }
+            pool.close()
+            workers.join_ok()
+            ok
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { Native, std.os.Libc, std.tasks.PoolTasks } { start() }
+}
+
+priv fn start() -> u8 needs { std.sys.Host, Native, std.os.Libc, std.tasks.Tasks } {
+    let .Some(cfg) = settings() else {
+        std.sys.Stdio.eprintln("blog: invalid settings; check origin, proxy and contact configuration")
+        return 2
+    }
+    let .Some(site) = snapshot(cfg.form.origin) else {
+        std.sys.Stdio.eprintln("blog: failed to load site content or assets")
+        return 2
+    }
+    if !(serve(cfg, site) ?? false) {
+        std.sys.Stdio.eprintln("blog: server startup or request loop failed")
+        return 1
+    }
+    0
+}

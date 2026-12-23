@@ -1,0 +1,138 @@
+namespace blog
+
+priv const CONTACT_INVALID: str = "The form submission is invalid. Please try again."
+
+priv fn contact_mime_token(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 33 || c > 126 || "()<>@,;:\\\"/[]?=".contains(s[i..i+1]) { return false }
+    }
+    true
+}
+
+priv fn contact_media_type(raw: str) -> bool {
+    if raw.contains("\r") || raw.contains("\n") { return false }
+    let parts = raw.split(";")
+    if parts.len() > 17 || !parts[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") { return false }
+    let params: Vec<str> = []
+    for i in 1..parts.len() {
+        let param = parts[i].split_once("=") catch { NotFound { .. } => return false }
+        let key = std.text.ascii_lower_str(param.before.trim())
+        if !contact_mime_token(key) || params.contains(key) { return false }
+        params.push(move key)
+        let value = param.after.trim()
+        if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+            let inner = value[1..value.len()-1]
+            if inner.contains("\"") || contact_control(inner, false) { return false }
+        } else if !contact_mime_token(value) { return false }
+    }
+    true
+}
+
+priv struct ContactInput {
+    priv fields: Map<str, str>,
+    priv invalid_utf8: Set<str>,
+    priv shape_ok: bool = true,
+}
+
+// Keep only known keys and the first value, remembering duplicates. CSRF is
+// evaluated before the exact-shape check and before any honeypot response.
+priv fn contact_parse(body: str) -> ContactInput fails { std.Malformed } {
+    if body.contains(";") { fail std.Malformed { at: 0 } }
+    let input = ContactInput { fields: Map.new(), invalid_utf8: Set.new() }
+    for part in body.split("&") {
+        if part.is_empty() { continue }
+        let split = part.find("=") ?? part.len()
+        let key = ""
+        std.enc.push_percent_decode_form(mut key, part[0..split])?
+        let start = if split < part.len() { split + 1 } else { split }
+        let bytes = std.enc.percent_decode_form_bytes(part[start..part.len()])?
+        let known = key == "name" || key == "email" || key == "message" || key == "website" || key == "_csrf"
+        if !known || input.fields.contains(key) {
+            input.shape_ok = false
+        } else {
+            // Broken percent escapes are a protocol error. A well-formed
+            // sequence containing invalid UTF-8 is a field validation error.
+            let value = std.text.from_utf8(bytes) catch {
+                std.Malformed { .. } => {
+                    let _ = input.invalid_utf8.insert(key.clone())
+                    ""
+                }
+            }
+            input.fields.insert(move key, move value)
+        }
+    }
+    if input.fields.len() != 5 { input.shape_ok = false }
+    input
+}
+
+priv fn contact_trim(s: str) -> str {
+    let first: u64 = 0
+    let last = s.len()
+    while first < last {
+        let c = std.text.decode_char(s, first)
+        if !std.text.is_whitespace(c.c) { break }
+        first += c.len
+    }
+    while last > first {
+        let prev = std.text.char_start_before(s, last)
+        if !std.text.is_whitespace(std.text.decode_char(s, prev).c) { break }
+        last = prev
+    }
+    s[first..last].clone()
+}
+
+priv fn contact_control(s: str, multiline: bool) -> bool {
+    for c in s.chars() {
+        if multiline && (c == 9 || c == 10 || c == 13) { continue }
+        if c < 32 || (c >= 127 && c <= 159) { return true }
+    }
+    false
+}
+
+priv fn contact_name_error(name: str, invalid_utf8: bool) -> str {
+    if !invalid_utf8 && name.is_empty() { return "Enter your name." }
+    if invalid_utf8 || name.char_count() > 100 { return "Keep your name under 100 characters." }
+    if contact_control(name, false) { return "Your name contains an unsupported character." }
+    ""
+}
+
+// A single bare mailbox. No display names, quoted strings, comments or lists.
+priv fn contact_atom(value: str, domain: bool) -> bool {
+    if value.is_empty() || value.starts_with(".") || value.ends_with(".") || value.contains("..") {
+        return false
+    }
+    if domain && (value.starts_with("-") || value.ends_with("-") || value.contains(".-") || value.contains("-.")) {
+        return false
+    }
+    for (i, c) in value.char_indices() {
+        if c >= 128 {
+            if std.text.is_whitespace(c) { return false }
+            continue
+        }
+        if std.text.is_ascii_alnum(value.byte(i)) || c == '.' || c == '-' { continue }
+        if domain || !r"!#$%&'*+/=?^_`{|}~".contains(value[i..i+1]) { return false }
+    }
+    true
+}
+
+priv fn contact_email_error(email: str, invalid_utf8: bool) -> str {
+    let invalid = "Enter a valid email address."
+    if !invalid_utf8 && email.is_empty() { return "Enter your email address." }
+    if invalid_utf8 || email.char_count() > 254 || contact_control(email, false) { return invalid }
+    let parts = email.split_once("@") catch { NotFound { .. } => return invalid }
+    if !contact_atom(parts.before, false) { return invalid }
+    let domain = parts.after
+    if domain.starts_with("[") && domain.ends_with("]") {
+        let _ = std.sys.IpAddr.parse(domain[1..domain.len()-1]) catch { std.Malformed { .. } => return invalid }
+    } else if !contact_atom(domain, true) { return invalid }
+    ""
+}
+
+priv fn contact_message_error(message: str, invalid_utf8: bool) -> str {
+    if !invalid_utf8 && message.is_empty() { return "Write a short message." }
+    if invalid_utf8 || message.char_count() > 5000 { return "Keep your message under 5,000 characters." }
+    if contact_control(message, true) { return "Your message contains an unsupported character." }
+    ""
+}

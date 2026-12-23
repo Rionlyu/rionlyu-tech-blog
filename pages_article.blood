@@ -1,0 +1,144 @@
+namespace blog
+
+priv fn page_word_count(markdown: str) -> u64 {
+    let words: u64 = 0
+    let in_word = false
+    for c in markdown.chars() {
+        if std.text.is_whitespace(c) { in_word = false }
+        else if !in_word {
+            words += 1
+            in_word = true
+        }
+    }
+    words
+}
+
+priv fn page_modified(post: PagePost) -> str {
+    std.time.format_date(post.updated ?? post.published)
+}
+
+// JSON string quoting is necessary but not sufficient inside a script element:
+// eliminate literal HTML delimiters even in author-supplied </script> text.
+priv fn page_json_ld(site: PageSite, post: PagePost, description: str, path: str, words: u64) -> str {
+    let url = "${site.origin}$path"
+    let name = site.copy.get("identity.name") ?? ""
+    let github = site.copy.get("identity.github") ?? ""
+    let json = """
+        {"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":${std.json.encode(name)},"url":${std.json.encode(github)}},"dateModified":"${page_modified(post)}","datePublished":"${std.time.format_date(post.published)}","description":${std.json.encode(description)},"headline":${std.json.encode(post.title)},"mainEntityOfPage":${std.json.encode(url)},"wordCount":$words}
+        """
+    json.trim().replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+}
+
+priv fn page_neighbor(post: PagePost, label: str) -> str {
+    "<li><a href=\"/posts/${post.slug}\"><span class=\"eyebrow\">$label</span><br>${page_escape(post.title)}</a></li>"
+}
+
+priv fn page_neighbors(site: PageSite, posts: Vec<PagePost>, i: u64) -> str {
+    if posts.len() < 2 { return "" }
+    let links = ""
+    if i + 1 < posts.len() { links.push(page_neighbor(posts[i + 1], page_label(site, "labels.older_post"))) }
+    if i > 0 { links.push(page_neighbor(posts[i - 1], page_label(site, "labels.newer_post"))) }
+    """
+        <nav class="shell" aria-label="${page_label(site, "labels.adjacent_articles")}">
+          <ul class="article-pagination">
+            $links
+          </ul>
+        </nav>
+        """
+}
+
+priv fn page_article(site: PageSite, posts: Vec<PagePost>, i: u64) -> Page {
+    let post = posts[i]
+    let path = "/posts/${post.slug}"
+    let words = page_word_count(post.markdown)
+    let minutes = std.num.max(1, (words + 219) / 220)
+    let description = if post.summary.is_empty() { site.copy.get("pages.home.description") ?? "" } else { post.summary.clone() }
+    let deck = if post.summary.is_empty() { "" } else { "<p class=\"article-deck\">${page_escape(post.summary)}</p>" }
+    let updated = ""
+    let times = "<meta property=\"article:published_time\" content=\"${std.time.format_date(post.published)}T00:00:00Z\">"
+    if post.updated is .Some(date) {
+        times.push("\n  <meta property=\"article:modified_time\" content=\"${std.time.format_date(date)}T00:00:00Z\">")
+        updated = "<span>${page_label(site, "labels.updated")} ${page_time(date)}</span>"
+    }
+    let structured = page_json_ld(site, post, description, path, words)
+    let meta = PageMeta {
+        section: "article"
+        title: "${post.title} — ${site.copy.get("identity.wordmark") ?? ""}"
+        description
+        article_times: times
+        structured
+    }
+    let content = """
+        <article>
+          <header class="article-header shell">
+            <h1 class="article-title">${page_escape(post.title)}</h1>
+            $deck
+            <div class="article-meta">
+              <span>${page_label(site, "labels.published")} ${page_time(post.published)}</span>
+              $updated
+              <span>$minutes ${page_label(site, "labels.minute_read")}</span>
+            </div>
+          </header>
+          <div class="article-body">${page_markdown(post.markdown, page_label(site, "labels.heading_link"))}</div>
+        </article>
+        ${page_neighbors(site, posts, i)}
+        """
+    page_document(site, path, meta, content)
+}
+
+// These tokens come exclusively from md's escaped GFM serializer. In
+// particular, no user-supplied '<' or '>' occurs in text or attributes.
+// Tighten its vocabulary to the article policy: no images, controls, raw
+// tags, extra h1, style attributes or arbitrary fence class names.
+priv fn page_tag(tag: str, label: str, mut fallback: u64) -> str {
+    if tag.starts_with("a href=\"") { return "<$tag>" }
+    if tag.starts_with("ol start=") { return "<ol>" }
+    if tag.starts_with("code class=\"language-") {
+        let language = tag[21..tag.len() - 1]
+        if language.is_empty() { return "<code>" }
+        for i in 0..language.len() {
+            let c = language.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return "<code>" }
+        }
+        return "<$tag>"
+    }
+    if tag.len() >= 2 && tag.byte(0) == 'h' && tag.byte(1) >= '2' && tag.byte(1) <= '6' {
+        let level = tag[0..2]
+        // The SDK elides id for headings without any ASCII slug characters.
+        // Its own IDs cannot contain '.', so this fallback cannot collide.
+        let id = if tag.len() > 8 && tag[2..7] == " id=\"" {
+            tag[7..tag.len() - 1].clone()
+        } else {
+            fallback += 1
+            "section.$fallback"
+        }
+        return "<$level id=\"$id\"><a class=\"heading-anchor\" href=\"#$id\" aria-label=\"$label\">#</a>"
+    }
+    let name = if tag.starts_with("/") { tag[1..tag.len()].clone() } else { tag.clone() }
+    match name {
+        "p" | "br /" | "hr /" | "blockquote" | "ul" | "ol" | "li" | "strong" | "em" | "del" | "code" | "pre" | "a"
+        | "h2" | "h3" | "h4" | "h5" | "h6" | "table" | "thead" | "tbody" | "tr" | "th" | "td"
+        | "th align=\"left\"" | "th align=\"center\"" | "th align=\"right\""
+        | "td align=\"left\"" | "td align=\"center\"" | "td align=\"right\"" => "<$tag>",
+        _ => "",
+    }
+}
+
+// Only process the safe GFM serializer's output, never raw HTML. Its text and
+// attribute values are escaped, destinations checked, and heading IDs unique.
+priv fn page_markdown(markdown: str, label: str) -> str {
+    let html = md.to_html_with(markdown, md.Options { flavor: .Gfm, heading_ids: true, unsafe_html: false })
+    let result = ""
+    let pos: u64 = 0
+    let fallback: u64 = 0
+    while pos < html.len() {
+        let open = html.find_from("<", pos) ?? break
+        let close = html.find_from(">", open) ?? break
+        result.push(html[pos..open])
+        let tag = html[open + 1..close]
+        result.push(page_tag(tag, label, mut fallback))
+        pos = close + 1
+    }
+    result.push(html[pos..html.len()])
+    result
+}

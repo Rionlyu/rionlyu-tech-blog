@@ -1,0 +1,11 @@
+namespace blog
+
+test "only the configured tunnel and in-container probes may reach production" {
+    assert admit("172.31.0.3", "172.31.0.3")
+    assert !admit("172.31.0.30", "172.31.0.3")
+    assert !admit("", "172.31.0.3")
+    assert admit("127.0.0.1", "172.31.0.3")
+    assert client_key("198.51.100.4, 192.0.2.1", true) == "192.0.2.1"
+    assert client_key("127.0.0.1", false) == "local"
+    assert client_key("bogus", true) == "unknown"
+}

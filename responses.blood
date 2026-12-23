@@ -1,0 +1,52 @@
+namespace blog
+
+priv fn secure_headers(move result: http.Response, production: bool, hash: str) -> http.Response needs { Native } {
+    let csp = "default-src 'self'; base-uri 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'"
+    if !hash.is_empty() { csp.push(" 'sha256-$hash'") }
+    csp.push("; style-src 'self' 'unsafe-inline'")
+    if production {
+        csp.push("; upgrade-insecure-requests")
+        result = result.with_header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+    }
+    result.with_header("Content-Security-Policy", csp)
+        .with_header("Cross-Origin-Opener-Policy", "same-origin")
+        .with_header("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+        .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("X-Frame-Options", "DENY")
+        .with_header("X-Request-ID", secure_random())
+}
+
+priv fn serve_file(file: FileReply, gzip: bool, previous: str) -> http.Response {
+    let encode = gzip && !file.compressed.is_empty()
+    let tag = if encode { "\"${file.compressed_tag}\"" } else { "\"${file.tag}\"" }
+    let result = if tag == previous {
+        http.Response.status(304)
+    } else if encode {
+        http.Response.bytes(200, file.compressed.clone())
+    } else {
+        http.Response.bytes(200, file.plain.clone())
+    }
+    if encode { result = result.with_header("Content-Encoding", "gzip") }
+    if file.path.starts_with("/assets/") {
+        result = result.with_header("Cache-Control", "public, max-age=31536000, immutable")
+    } else {
+        result = result.with_header("Cache-Control", "public, max-age=0, must-revalidate")
+            .with_header("Cloudflare-CDN-Cache-Control", "public, max-age=60, stale-while-revalidate=300, stale-if-error=86400")
+    }
+    result.with_content_type(file.mime).with_header("Vary", "Accept-Encoding").with_header("ETag", tag)
+}
+
+priv fn private_reply(move result: http.Response, prod: bool) -> http.Response needs { Native } {
+    secure_headers(result.with_header("Cache-Control", "no-store"), prod, "")
+}
+
+priv fn form_response(result: ContactResult, fragment: bool, shell: str) -> http.Response {
+    if result.status == 204 { return http.Response.no_content() }
+    let html = if fragment { result.html.clone() } else { shell.replace("%%FORM%%", result.html) }
+    let reply = http.Response.text(result.status, move html).with_content_type("text/html; charset=utf-8")
+    if fragment { reply = reply.with_header("X-Contact-Fragment", "1") }
+    if !result.cookie.is_empty() { reply = reply.with_header("Set-Cookie", result.cookie) }
+    if result.retry_after > 0 { reply = reply.with_header("Retry-After", "${result.retry_after}") }
+    move reply
+}

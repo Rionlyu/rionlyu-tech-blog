@@ -1,0 +1,94 @@
+namespace blog
+
+priv struct FileReply {
+    path: str,
+    mime: str,
+    hash: str,
+    plain: Vec<u8>,
+    compressed: Vec<u8>,
+    tag: str,
+    compressed_tag: str,
+}
+
+priv struct Snapshot {
+    files: Vec<FileReply>,
+    form: str,
+    missing: str,
+}
+
+priv fn allow_gzip(header: str) -> bool {
+    let wildcard = false
+    for token in header.split(",") {
+        let fields = token.split(";")
+        if fields.is_empty() { continue }
+        let name = fields[0].trim()
+        let ok = true
+        for i in 1..fields.len() {
+            let arg = fields[i].trim()
+            if arg.starts_with("q=") {
+                let quality = std.num.parse_f64(arg[2..arg.len()]) ?? 0.0
+                ok = quality > 0.0 && quality <= 1.0
+            }
+        }
+        if name.eq_ignore_ascii_case("gzip") { return ok }
+        if name == "*" { wildcard = ok }
+    }
+    wildcard
+}
+
+priv fn gzip_bytes(raw: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([31u8, 139, 8, 0, 0, 0, 0, 0, 0, 255])
+    out.push_bytes(std.compress.deflate.deflate(raw))
+    out.push_u32_le(std.hash.crc32(raw))
+    out.push_u32_le(raw.len().to_u32())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn asset_type(file: str) -> str {
+    if file.contains("/") || file.contains("\\") || file.contains("..") { return "" }
+    if file.ends_with(".css") { return "text/css; charset=utf-8" }
+    if file.ends_with(".js") { return "text/javascript; charset=utf-8" }
+    if file.ends_with(".svg") { return "image/svg+xml" }
+    ""
+}
+
+priv fn entry(path: str, mime: str, hash: str, move plain: Vec<u8>, move compressed: Vec<u8>) -> FileReply needs { Native } {
+    let tag = digest(plain)
+    let compressed_tag = digest(compressed)
+    FileReply { path: path.clone(), mime: mime.clone(), hash: hash.clone(), plain, compressed, tag, compressed_tag }
+}
+
+priv fn snapshot(origin: str) -> Option<Snapshot> needs { std.sys.Fs, Native } {
+    let files: Vec<FileReply> = []
+    let form = ""
+    let missing = ""
+    for page in load_pages(origin) {
+        if page.path == "/contact" { form = page.body.clone(); continue }
+        if page.path == "/404" { missing = page.body.clone(); continue }
+        let hash = ""
+        if !page.structured.is_empty() {
+            hash = digest(page.structured)
+            if hash.is_empty() { return .None }
+        }
+        let compressed: Vec<u8> = if page.body.len() >= 1024 { gzip_bytes(page.body) } else { [] }
+        files.push(entry(page.path, page.mime, hash, std.bytes.of_str(page.body), move compressed))
+    }
+    if !form.contains("%%FORM%%") || missing.is_empty() || files.is_empty() { return .None }
+    let dir = "web/assets/dist"
+    let manifest = std.sys.Fs.read_text("$dir/manifest.json") catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    let root = std.json.Cursor.new(manifest)
+    for name in ["titles.js", "contact.js", "site.css", "favicon.svg", "duck-icon.svg"] {
+        let field = root.field(name) catch { std.json.Bad { .. } => return .None }
+        let file = field.as_str() catch { std.json.Bad { .. } => return .None }
+        let mime = asset_type(file)
+        if mime.is_empty() || mime != asset_type(name) { return .None }
+        let plain = std.sys.Fs.read("$dir/$file") catch { std.sys.IoError { .. } => return .None }
+        let compressed = std.sys.Fs.read("$dir/$file.gz") catch { std.sys.IoError { .. } => return .None }
+        files.push(entry("/assets/$file", mime, "", move plain, move compressed))
+    }
+    for f in files {
+        if f.tag.is_empty() || f.compressed_tag.is_empty() { return .None }
+    }
+    .Some(Snapshot { files, form, missing })
+}

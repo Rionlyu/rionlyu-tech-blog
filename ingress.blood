@@ -1,0 +1,27 @@
+namespace blog
+
+// HTTP RequestMeta does not carry a peer IP. Bind trust to the socket, not
+// an HTTP header. Loopback is private to the container (its health probe).
+priv fn admit(peer: str, proxy: str) -> bool {
+    peer == "127.0.0.1" || (!proxy.is_empty() && peer == proxy)
+}
+
+priv layer Ingress(proxy: str): std.sys.Net needs { std.sys.Net, std.os.Libc } {
+    fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        loop {
+            let fd = std.sys.Net.accept_nonblocking(listener)?
+            let ip = std.os.peer_addr(fd) ?? 0
+            if admit(std.sys.Ipv4Addr.from_bits(ip).text(), proxy) { return move fd }
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+    ..
+}
+
+priv fn client_key(chain: str, production: bool) -> str {
+    if !production { return "local" }
+    let ips = chain.split(",")
+    if ips.is_empty() { return "unknown" }
+    let ip = std.sys.IpAddr.parse(ips[ips.len() - 1].trim()) catch { std.Malformed { .. } => return "unknown" }
+    ip.text()
+}
