@@ -23,6 +23,8 @@ pub fn load_pages(origin: str) -> Vec<Page> needs { std.sys.Fs } {
     pages.push(page_html(site, "/", "home", page_home(site, posts)))
     pages.push(page_html(site, "/projects", "projects", page_projects(site)))
     pages.push(page_blot(site))
+    let pierogi = page_pierogi(site) ?? return []
+    pages.push(move pierogi)
     let contact = """
         <div class="contact-page shell" data-duck-icon="${page_asset(site, "duck-icon.svg")}">
           %%FORM%%
@@ -183,6 +185,20 @@ priv fn page_document(site: PageSite, path: str, meta: PageMeta, content: str) -
     Page { path: path.clone(), mime: "text/html; charset=utf-8", body, structured: meta.structured.clone() }
 }
 
+priv fn page_pierogi(site: PageSite) -> Page needs { std.sys.Fs } fails { NotFound } {
+    let template = page_text("web/assets/dist/pierogi.html")?
+    for token in ["@@ORIGIN@@", "@@CSS@@", "@@JS@@", "@@CARD@@", "@@ICON@@"] {
+        if !template.contains(token) { fail NotFound {} }
+    }
+    let body = template.replace("@@ORIGIN@@", page_escape(site.origin))
+        .replace("@@CSS@@", page_asset(site, "pierogi.css"))
+        .replace("@@JS@@", page_asset(site, "pierogi.js"))
+        .replace("@@CARD@@", page_asset(site, "pierogi.jpg"))
+        .replace("@@ICON@@", page_asset(site, "pierogi.svg"))
+    if body.contains("@@") { fail NotFound {} }
+    Page { path: "/pierogi", mime: "text/html; charset=utf-8", body }
+}
+
 priv fn page_projects(site: PageSite) -> str {
     let result = """
         <div class="shell">
@@ -190,13 +206,14 @@ priv fn page_projects(site: PageSite) -> str {
           <div class="projects-list">
         """
     for project in site.projects {
+        let link = if project.url.starts_with("/") { page_label(site, "pages.projects.local_label") } else { "${page_label(site, "pages.projects.source_label")} ↗" }
         result.push("\n")
         result.push("""
                 <article class="project-row">
                   <div>
                     <h2 class="project-name">${page_escape(project.name)}</h2>
                     <p class="project-summary">${page_escape(project.summary)}</p>
-                    <a class="project-source" href="${page_escape(project.url)}">${page_label(site, "pages.projects.source_label")} ↗</a>
+                    <a class="project-source" href="${page_escape(project.url)}">$link</a>
                   </div>
                 </article>
             """)

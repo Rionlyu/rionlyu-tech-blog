@@ -38,7 +38,7 @@ priv fn page_text(path: str) -> str needs { std.sys.Fs } fails { NotFound } {
     std.sys.Fs.read_text(path) ?? fail NotFound {}
 }
 
-// Authored URLs must be absolute HTTPS with no credentials. The configured
+// External URLs must be absolute HTTPS with no credentials. The configured
 // canonical origin may also use HTTP for local development, but has no path.
 priv fn page_url_ok(url: str, origin: bool) -> bool {
     let start: u64 = if url.starts_with("https://") { 8 } else if origin && url.starts_with("http://") { 7 } else { return false }
@@ -89,7 +89,8 @@ priv fn page_projects_data(doc: yaml.Doc, list: yaml.NodeId) -> Vec<PageProject>
         let name = page_scalar(doc, item, "name")?.trim()
         let url = page_scalar(doc, item, "url")?
         let summary = page_scalar(doc, item, "summary")?.trim()
-        if name.is_empty() || summary.is_empty() || !page_url_ok(url, false) { fail NotFound {} }
+        if name.is_empty() || summary.is_empty() { fail NotFound {} }
+        if url != "/pierogi" && !page_url_ok(url, false) { fail NotFound {} }
         if !seen.insert(std.text.lower(name)) { fail NotFound {} }
         projects.push(PageProject { name, url, summary })
     }
@@ -126,7 +127,7 @@ priv fn page_site(origin: str) -> PageSite needs { std.sys.Fs } fails { NotFound
     page_section(doc, root, "footer", "contact rss github", "", mut copy)?
     page_section(doc, root, "labels", "skip_content writing_home primary_navigation published_writing adjacent_articles honeypot feed_title published updated minute_read older_post newer_post heading_link", "", mut copy)?
     page_section(doc, root, "pages.home", "title description heading", "body link_label", mut copy)?
-    page_section(doc, root, "pages.projects", "title description heading source_label", "body link_label", mut copy)?
+    page_section(doc, root, "pages.projects", "title description heading source_label local_label", "body link_label", mut copy)?
     page_section(doc, root, "pages.contact", "title description heading introduction name_label email_label message_label send_label success_heading success_body success_announcement unavailable form_expired request_too_large invalid_submission rate_limited delivery_failed", "body link_label", mut copy)?
     page_section(doc, root, "pages.not_found", "title description heading body link_label", "", mut copy)?
     page_section(doc, root, "pages.error", "title description heading body", "link_label", mut copy)?

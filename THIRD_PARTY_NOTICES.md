@@ -20,3 +20,14 @@ The SVG artwork is distributed unchanged. The celebration renders its exact alph
 - The spoken parts of the original score were synthesized offline with
   [Qwen3-TTS VoiceDesign](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit).
   No model weights or recordings of real speakers are distributed.
+
+## Pierogi 504
+
+The page uses Latin and Polish WOFF2 subsets of these
+[Google Fonts sources](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl)
+under the SIL Open Font License 1.1:
+
+- Fraunces, Copyright 2018 The Fraunces Project Authors. See `LICENSES/Fraunces-OFL.txt`.
+- DM Sans, Copyright 2014 The DM Sans Project Authors. See `LICENSES/DM-Sans-OFL.txt`.
+- IBM Plex Mono Medium, Copyright 2017 IBM Corp. The subset is named
+  Pierogi Mono. See `LICENSES/IBM-Plex-Mono-OFL.txt`.

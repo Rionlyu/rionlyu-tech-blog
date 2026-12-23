@@ -47,6 +47,7 @@ priv layer PublicRoutes(cfg: Settings, site: Snapshot): http.Exchange needs { Na
         b.add_with_plan(.Get, "/contact", 9, .Worker {})?
         b.add_with_plan(.Post, "/contact", 10, .Worker { max_bytes: .Some(65536) })?
         b.add(.Get, "/blot", 11)?
+        b.add(.Get, "/pierogi", 12)?
     }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(answer(req, cfg, site))
