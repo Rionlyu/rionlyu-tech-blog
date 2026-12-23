@@ -5,8 +5,7 @@ namespace blog
 priv fn page_blot(site: PageSite) -> Page {
     let url = page_escape("${site.origin}/blot")
     let image = "${page_escape(site.origin)}${page_asset(site, "blot.jpg")}"
-    let credit = page_label(site, "identity.name")
-    let description = "A body for three artificial voices. An interactive sound piece by $credit."
+    let description = "A body for three artificial voices. An interactive sound piece in Blood."
     let body = """
         <!doctype html>
         <html lang="en">
@@ -14,10 +13,10 @@ priv fn page_blot(site: PageSite) -> Page {
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
           <meta name="theme-color" content="#0b0909">
-          <title>Soft Tissue — $credit</title>
+          <title>Soft Tissue</title>
           <meta name="description" content="$description">
           <link rel="canonical" href="$url">
-          <link rel="icon" href="${page_asset(site, "favicon.svg")}" type="image/svg+xml">
+          <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23120c0b'/%3E%3Cpath d='M4 20Q16 0 28 16M4 16Q17 28 28 11M4 11Q16 16 28 22' fill='none' stroke='%23f8dac3' stroke-width='1.5'/%3E%3C/svg%3E">
           <meta property="og:type" content="website">
           <meta property="og:title" content="Soft Tissue">
           <meta property="og:description" content="$description">
@@ -25,7 +24,7 @@ priv fn page_blot(site: PageSite) -> Page {
           <meta property="og:image" content="$image">
           <meta property="og:image:width" content="1200">
           <meta property="og:image:height" content="630">
-          <meta property="og:image:alt" content="A suspended organ of fine ivory fibers around a red core.">
+          <meta property="og:image:alt" content="Soft Tissue. Fine ivory and red fibers suspended in the dark.">
           <meta name="twitter:card" content="summary_large_image">
           <link rel="preload" href="${page_asset(site, "roman.woff2")}" as="font" type="font/woff2" crossorigin>
           <link rel="preload" href="${page_asset(site, "italic.woff2")}" as="font" type="font/woff2" crossorigin>
@@ -36,21 +35,11 @@ priv fn page_blot(site: PageSite) -> Page {
           <main id="room" data-engine="${page_asset(site, "tissue.wasm")}"
               data-score="${page_asset(site, "voices.mp3")}" data-answer="${page_asset(site, "glass.mp3")}">
             <header>
-              <a class="artist" href="/" aria-label="$credit, home">
-                <svg viewBox="-20 -20 40 40" class="mark" aria-hidden="true">
-                  <ellipse id="petal" rx="8.5" ry="18"></ellipse>
-                  <use href="#petal" transform="rotate(18)"></use>
-                  <use href="#petal" transform="rotate(36)"></use>
-                  <use href="#petal" transform="rotate(54)"></use>
-                  <use href="#petal" transform="rotate(72)"></use>
-                  <use href="#petal" transform="rotate(90)"></use>
-                  <use href="#petal" transform="rotate(108)"></use>
-                  <use href="#petal" transform="rotate(126)"></use>
-                  <use href="#petal" transform="rotate(144)"></use>
-                  <use href="#petal" transform="rotate(162)"></use>
-                </svg>
-                $credit
-              </a>
+              <svg viewBox="0 0 54 34" class="mark" aria-hidden="true">
+                <path d="M1 22C13 22 17 4 29 4S39 17 53 17"/>
+                <path d="M1 17C15 17 19 30 29 30S40 11 53 11"/>
+                <path d="M1 11C24 11 27 23 53 23"/>
+              </svg>
               <div class="options">
                 <button id="sound" type="button" aria-label="Sound" aria-pressed="true">
                   <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
@@ -107,8 +96,7 @@ priv fn page_blot(site: PageSite) -> Page {
             <p class="lead">What would it feel like to share a single breath?</p>
             <p>Three artificial voices inhabit the same fragile body. Each syllable pulls at the fibers. Press and drag to stretch them, or hold the space bar. Listen for a fourth voice without words.</p>
             <p>As you move up and down, the hum changes pitch. A filter makes it drift between the vowels “oo” and “oh” by amplifying bands of sound called formants, much as your mouth does.</p>
-            <p class="credits">An interactive sound piece by <a href="/">$credit</a>, 2026.<br>
-              Voices synthesized with Qwen3-TTS. Motion and vocal resonance written in <a href="https://blood-lang.org/">Blood</a>, running locally in your browser.</p>
+            <p class="credits">Voices synthesized with Qwen3-TTS. Motion and vocal resonance written in <a href="https://blood-lang.org/">Blood</a>, running locally in your browser.</p>
           </dialog>
         </body>
         </html>

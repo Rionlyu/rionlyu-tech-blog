@@ -61,7 +61,9 @@ test "Soft Tissue loads only its own player, with fingerprinted local media" {
         let manifest: Map<str, str> = std.json.decode(std.sys.Fs.read_text("web/assets/dist/manifest.json")?)?
         let blot = rendered_page(pages, "/blot")?.body
         let home = rendered_page(pages, "/")?.body
-        assert blot.contains("<title>Soft Tissue — Beniamin Kmieć</title>")
+        let site = page_site("https://example.test/")?
+        assert blot.contains("<title>Soft Tissue</title>")
+        assert !blot.contains(page_label(site, "identity.name"))
         assert blot.contains("<link rel=\"canonical\" href=\"https://example.test/blot\">")
         assert blot.contains("content=\"https://example.test/assets/${manifest.get("blot.jpg")?}\"")
         assert !blot.contains("/assets/site.") && !blot.contains("/assets/titles.")
