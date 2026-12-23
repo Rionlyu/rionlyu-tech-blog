@@ -36,7 +36,7 @@ button, a {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-button, header a, footer a {
+button, footer a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -87,8 +87,7 @@ header, footer, #transport {
   font-size: 13px;
 }
 header { top: calc(var(--top) + env(safe-area-inset-top)); transition: opacity .55s }
-.artist { gap: 12px; font-size: 15px; letter-spacing: -.025em }
-.mark { width: 35px; height: 35px; stroke-width: .8 }
+.mark { width: 46px; height: 30px; stroke-width: 1.25; stroke-linecap: round }
 .options { display: flex; gap: clamp(28px, 3vw, 60px) }
 #about, #sound { gap: 11px }
 .cross {
@@ -324,8 +323,7 @@ dialog p { color: #d3c3b9; margin-top: 1.2em; text-wrap: pretty }
   :root { --top: max(14px, 2.4svh); --edge: 6vw }
   #room { min-height: 540px; --cx: 50%; --cy: 35.25%; --size: min(123vw, 63svh) }
   header, footer { font-size: 12px }
-  .artist { font-size: 14px; gap: 9px }
-  .mark { width: 30px; height: 30px }
+  .mark { width: 38px; height: 25px }
   .options { gap: 24px }
   #cover { left: 0; width: 100%; text-align: center; top: 61.5%; transform: none }
   h1 { font-size: min(21vw, 11svh); line-height: 1 }
@@ -363,7 +361,7 @@ dialog p { color: #d3c3b9; margin-top: 1.2em; text-wrap: pretty }
   h1 { font-size: min(20.5vh, 14.5vw) }
   #begin { font-size: 14px }
   .ring { width: 44px }
-  .artist, .options, footer { font-size: 12px }
+  .options, footer { font-size: 12px }
   .mark { width: 27px }
   #caption { bottom: 16% }
 }
