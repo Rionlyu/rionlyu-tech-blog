@@ -26,7 +26,7 @@ priv fn answer(req: http.Request, cfg: Settings, site: Snapshot) -> http.Respons
             if file.path == path {
                 let gzip = allow_gzip(req.header("Accept-Encoding") ?? "")
                 let result = serve_file(file, gzip, req.header("If-None-Match") ?? "")
-                return secure_headers(move result, prod, file.hash)
+                return secure_headers(move result, prod, file.hash, file.path == "/blot")
             }
         }
         return private_reply(http.Response.text(404, site.missing.clone()).with_content_type("text/html; charset=utf-8"), prod)
@@ -46,6 +46,7 @@ priv layer PublicRoutes(cfg: Settings, site: Snapshot): http.Exchange needs { Na
         b.add(.Get, "/assets/{file}", 8)?
         b.add_with_plan(.Get, "/contact", 9, .Worker {})?
         b.add_with_plan(.Post, "/contact", 10, .Worker { max_bytes: .Some(65536) })?
+        b.add(.Get, "/blot", 11)?
     }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(answer(req, cfg, site))

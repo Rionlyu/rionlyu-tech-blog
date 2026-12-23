@@ -100,7 +100,7 @@ priv fn page_projects_data(doc: yaml.Doc, list: yaml.NodeId) -> Vec<PageProject>
 priv fn page_assets() -> Map<str, str> needs { std.sys.Fs } fails { NotFound } {
     let manifest = page_text("web/assets/dist/manifest.json")?
     let assets: Map<str, str> = std.json.decode(manifest) ?? fail NotFound {}
-    for key in ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg"] {
+    for key in asset_names() {
         let file = assets.get(key)?
         let dot = key.find(".")?
         if !file.ends_with(key[dot..key.len()]) || file.starts_with(".") || file.contains("..") { fail NotFound {} }

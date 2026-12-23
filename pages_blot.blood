@@ -1,0 +1,117 @@
+namespace blog
+
+/// One room, separate from the writing layout. The three illustrations also
+/// form a complete still when the browser can't start the live renderer.
+priv fn page_blot(site: PageSite) -> Page {
+    let url = page_escape("${site.origin}/blot")
+    let image = "${page_escape(site.origin)}${page_asset(site, "blot.jpg")}"
+    let credit = page_label(site, "identity.name")
+    let description = "A body for three artificial voices. An interactive sound piece by $credit."
+    let body = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <meta name="theme-color" content="#0b0909">
+          <title>Soft Tissue — $credit</title>
+          <meta name="description" content="$description">
+          <link rel="canonical" href="$url">
+          <link rel="icon" href="${page_asset(site, "favicon.svg")}" type="image/svg+xml">
+          <meta property="og:type" content="website">
+          <meta property="og:title" content="Soft Tissue">
+          <meta property="og:description" content="$description">
+          <meta property="og:url" content="$url">
+          <meta property="og:image" content="$image">
+          <meta property="og:image:width" content="1200">
+          <meta property="og:image:height" content="630">
+          <meta property="og:image:alt" content="A suspended organ of fine ivory fibers around a red core.">
+          <meta name="twitter:card" content="summary_large_image">
+          <link rel="preload" href="${page_asset(site, "roman.woff2")}" as="font" type="font/woff2" crossorigin>
+          <link rel="preload" href="${page_asset(site, "italic.woff2")}" as="font" type="font/woff2" crossorigin>
+          <link rel="stylesheet" href="${page_asset(site, "blot.css")}">
+          <script defer src="${page_asset(site, "blot.js")}"></script>
+        </head>
+        <body data-scene="cover">
+          <main id="room" data-engine="${page_asset(site, "tissue.wasm")}"
+              data-score="${page_asset(site, "voices.mp3")}" data-answer="${page_asset(site, "glass.mp3")}">
+            <header>
+              <a class="artist" href="/" aria-label="$credit, home">
+                <svg viewBox="-20 -20 40 40" class="mark" aria-hidden="true">
+                  <ellipse id="petal" rx="8.5" ry="18"></ellipse>
+                  <use href="#petal" transform="rotate(18)"></use>
+                  <use href="#petal" transform="rotate(36)"></use>
+                  <use href="#petal" transform="rotate(54)"></use>
+                  <use href="#petal" transform="rotate(72)"></use>
+                  <use href="#petal" transform="rotate(90)"></use>
+                  <use href="#petal" transform="rotate(108)"></use>
+                  <use href="#petal" transform="rotate(126)"></use>
+                  <use href="#petal" transform="rotate(144)"></use>
+                  <use href="#petal" transform="rotate(162)"></use>
+                </svg>
+                $credit
+              </a>
+              <div class="options">
+                <button id="sound" type="button" aria-label="Sound" aria-pressed="true">
+                  <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span id="sound-label">Sound on</span>
+                </button>
+                <button id="about" type="button" aria-haspopup="dialog" aria-controls="notes">About <span class="cross" aria-hidden="true"></span></button>
+              </div>
+            </header>
+            <div id="body">
+              <div id="sheets" aria-hidden="true">
+                <img alt="" src="${page_asset(site, "marrow.webp")}" fetchpriority="high">
+                <img alt="" src="${page_asset(site, "muscle.webp")}" fetchpriority="high">
+                <img alt="" src="${page_asset(site, "veil.webp")}" fetchpriority="high">
+              </div>
+              <canvas aria-hidden="true"></canvas>
+              <button id="touch" type="button" aria-label="Touch the tissue" aria-describedby="gesture" aria-keyshortcuts="Space"></button>
+              <span id="contact" aria-hidden="true"></span>
+            </div>
+            <section id="cover" aria-labelledby="name">
+              <h1 id="name">Soft <em>Tissue</em></h1>
+              <p>A body for three voices.</p>
+              <button id="begin" type="button" disabled>
+                <span class="ring"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5 21 12 6 20.5Z"/></svg></span>
+                <span id="begin-label">Begin</span><span class="duration">01:12</span>
+              </button>
+              <noscript>Enable JavaScript to play the piece.</noscript>
+            </section>
+            <div id="caption" aria-live="polite" aria-atomic="true"></div>
+            <p id="gesture">Touch and hold</p>
+            <p id="status" role="status"></p>
+            <footer>
+              <span class="listening">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-4a9 9 0 0118 0v4M3 14a2 2 0 012-2h2v9H5a2 2 0 01-2-2zM21 14a2 2 0 00-2-2h-2v9h2a2 2 0 002-2z"/></svg>
+                Headphones recommended
+              </span>
+              <a href="https://blood-lang.org/" target="_blank" rel="noopener" class="made">Made with <span>Blood</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+            </footer>
+            <div id="transport" role="group" aria-label="Playback" inert>
+              <button id="play" type="button" aria-label="Pause">
+                <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+                <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5 21 12 6 20.5Z"/></svg>
+                <svg class="replay" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v6h6M4 9a9 9 0 1 1 0 7"/></svg>
+              </button>
+              <span id="time">00:00</span>
+              <input aria-label="Position in seconds" id="position" type="range" min="0" max="72" step=".1" value="0">
+              <span class="total">01:12</span>
+              <button id="captions" type="button" aria-label="Captions" aria-pressed="true">CC</button>
+              <button id="exit" type="button" aria-label="Back to title"><span class="cross" aria-hidden="true"></span></button>
+            </div>
+          </main>
+          <dialog id="notes" aria-labelledby="notes-title">
+            <button type="button" id="close" autofocus aria-label="Close"><span class="cross" aria-hidden="true"></span></button>
+            <h2 id="notes-title">Soft <em>Tissue</em></h2>
+            <p class="lead">What would it feel like to share a single breath?</p>
+            <p>Three artificial voices inhabit the same fragile body. Each syllable pulls at the fibers. Press and drag to stretch them, or hold the space bar. Listen for a fourth voice without words.</p>
+            <p>As you move up and down, the hum changes pitch. A filter makes it drift between the vowels “oo” and “oh” by amplifying bands of sound called formants, much as your mouth does.</p>
+            <p class="credits">An interactive sound piece by <a href="/">$credit</a>, 2026.<br>
+              Voices synthesized with Qwen3-TTS. Motion and vocal resonance written in <a href="https://blood-lang.org/">Blood</a>, running locally in your browser.</p>
+          </dialog>
+        </body>
+        </html>
+        """
+    Page { path: "/blot", mime: "text/html; charset=utf-8", body }
+}

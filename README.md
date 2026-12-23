@@ -1,6 +1,6 @@
 # rionlyu.com
 
-Blood 0.0.19 HTTP application for Beniamin Kmieć’s technical blog. The HTML, feeds, routing, proxy checks and contact workflow are generated or handled in Blood. The browser assets remain local CSS and JavaScript. No Go toolchain is needed to build or run the site. Cloudflared and Caddy are separate deployment infrastructure.
+Blood 0.0.19 HTTP application for Beniamin Kmieć’s technical blog. The HTML, feeds, routing, proxy checks and contact workflow are generated or handled in Blood. The browser assets are self-hosted, including a Blood WebAssembly module for [Soft Tissue](https://rionlyu.com/blot). No Go toolchain is needed to build or run the site. Cloudflared and Caddy are separate deployment infrastructure.
 
 ## Run and test
 
@@ -27,6 +27,23 @@ The HTTP suite uses a read-only container without external networking and no rea
 Use Node.js 24.8+ with `npm ci && make assets` to regenerate the fingerprinted browser bundles. `make check` also needs Python 3.10+ and Docker.
 
 For browser tests, run `npm ci`, `make build`, then `npm run test:e2e`. On a fresh Linux runner install Chromium and its dependencies first with `./node_modules/.bin/e2e-web install chromium --with-deps`. The e2e.com runner starts a loopback-only process per viewport with a fresh port and `CONTACT_PROVIDER=devnull`. It checks article navigation, horizontal overflow, form error focus, cleared private fields, and recovery from an oversized POST with a valid 5,000-character Unicode message. This does not verify webhook delivery. Tests use exact assertions, no model credentials or hosted browser. CI sets `E2E_DOCKER=1` to exercise the built image on Linux instead of a local binary. Reports stay under `.e2e/`.
+
+## Soft Tissue
+
+`/blot` is a 72-second interactive sound piece. Press the body or hold Space to play a fourth, wordless voice. Drag vertically to change its pitch. The three speaking voices were synthesized offline. There is no microphone, hosted inference or account requirement.
+
+`web/blot/tissue.blood` uses `ui.canvas` coordinates, paths and clocks to deform a 33 × 33 spring mesh and pull filaments toward a hand. Blood’s `audio` package supplies the formant filter for a loop at 48 kHz. Web Audio sends a window of the mixed signal back to Blood each frame. WebGL2 draws the three illustrated layers; browsers without WebGL2 can still play the score over the layered images.
+
+The compiled module is checked in so normal site builds need no WebAssembly toolchain. To change it, use Blood 0.0.19, a Clang that targets `wasm32`, and `wasm-ld` (set `BLOOD_CC` and `BLOOD_WASM_LD` if needed). From `web/blot`:
+
+```sh
+blood pkg fetch
+blood check
+blood build tissue --emit cdylib --target wasm32 --release -o ../assets/src/tissue.wasm
+chmod 644 ../assets/src/tissue.wasm
+```
+
+Run `make assets` from the root to fingerprint the module, verify the exported functions and test the mesh and vocal loop. Run `npm run test:e2e` after building the server to exercise both viewports, playback, the conditional spoken line, captions and replay.
 
 ## Request paths
 

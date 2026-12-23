@@ -45,11 +45,22 @@ priv fn gzip_bytes(raw: [u8]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
+priv fn asset_names() -> Vec<str> {
+    ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg",
+     "blot.css", "blot.js", "roman.woff2", "italic.woff2", "tissue.wasm",
+     "marrow.webp", "muscle.webp", "veil.webp", "voices.mp3", "glass.mp3", "blot.jpg"]
+}
+
 priv fn asset_type(file: str) -> str {
     if file.contains("/") || file.contains("\\") || file.contains("..") { return "" }
     if file.ends_with(".css") { return "text/css; charset=utf-8" }
     if file.ends_with(".js") { return "text/javascript; charset=utf-8" }
     if file.ends_with(".svg") { return "image/svg+xml" }
+    if file.ends_with(".wasm") { return "application/wasm" }
+    if file.ends_with(".woff2") { return "font/woff2" }
+    if file.ends_with(".webp") { return "image/webp" }
+    if file.ends_with(".jpg") { return "image/jpeg" }
+    if file.ends_with(".mp3") { return "audio/mpeg" }
     ""
 }
 
@@ -78,13 +89,16 @@ priv fn snapshot(origin: str) -> Option<Snapshot> needs { std.sys.Fs, Native } {
     let dir = "web/assets/dist"
     let manifest = std.sys.Fs.read_text("$dir/manifest.json") catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
     let root = std.json.Cursor.new(manifest)
-    for name in ["titles.js", "contact.js", "site.css", "favicon.svg", "duck-icon.svg"] {
+    for name in asset_names() {
         let field = root.field(name) catch { std.json.Bad { .. } => return .None }
         let file = field.as_str() catch { std.json.Bad { .. } => return .None }
         let mime = asset_type(file)
         if mime.is_empty() || mime != asset_type(name) { return .None }
         let plain = std.sys.Fs.read("$dir/$file") catch { std.sys.IoError { .. } => return .None }
-        let compressed = std.sys.Fs.read("$dir/$file.gz") catch { std.sys.IoError { .. } => return .None }
+        let compressed: Vec<u8> = []
+        if mime.starts_with("text/") || mime == "image/svg+xml" || mime == "application/wasm" {
+            compressed = std.sys.Fs.read("$dir/$file.gz") catch { std.sys.IoError { .. } => return .None }
+        }
         files.push(entry("/assets/$file", mime, "", move plain, move compressed))
     }
     for f in files {

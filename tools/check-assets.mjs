@@ -6,6 +6,9 @@ import { gunzipSync } from "node:zlib";
 
 const root = process.cwd();
 
+export const media = ["roman.woff2", "italic.woff2", "tissue.wasm", "marrow.webp", "muscle.webp", "veil.webp", "voices.mp3", "glass.mp3", "blot.jpg"];
+export const compressible = name => /\.(?:svg|js|css|wasm)$/.test(name);
+
 export function validateDuck(source) {
   const lower = source.toLowerCase();
   for (const forbidden of ["<script", "<image", "<foreignobject", "<iframe", "<object", "<use", "href=", "onload=", "javascript:"]) {
@@ -27,12 +30,13 @@ async function checkBuiltAssets() {
   validateDuck(source);
   const manifestPath = path.join(root, "web/assets/dist/manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  const required = ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg"];
+  const required = ["site.css", "titles.js", "contact.js", "duck-icon.svg", "favicon.svg", "blot.css", "blot.js", ...media];
   for (const logicalName of required) {
     const fileName = manifest[logicalName];
     if (!fileName) throw new Error(`asset manifest is missing ${logicalName}`);
     const content = await readFile(path.join(root, "web/assets/dist", fileName));
     if (!fileName.includes(digest(content))) throw new Error(`${fileName} does not contain its content hash`);
+    if (!compressible(logicalName)) continue;
     const compressed = await readFile(path.join(root, "web/assets/dist", `${fileName}.gz`));
     if (compressed[9] !== 255) throw new Error(`${fileName}.gz records a host-specific gzip OS`);
     if (!gunzipSync(compressed).equals(content)) throw new Error(`${fileName}.gz does not expand to the fingerprinted asset`);

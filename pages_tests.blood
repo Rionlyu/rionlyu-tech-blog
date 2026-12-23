@@ -19,7 +19,7 @@ test "writing page uses real content sorted by date and the manifest" {
         assert home.body.contains("<time datetime=\"2026-07-22\">July 22, 2026</time>")
         assert home.body.contains("post-title-semantic\">The acknowledgement is the durability boundary</span>")
         assert home.body.contains("post-title-visual\" aria-hidden=\"true\"></span>")
-        assert home.body.split("data-pretext-title").len() == pages.len() - 6
+        assert home.body.split("data-pretext-title").len() == page_posts()?.len() + 1
         assert home.body.find("/posts/rewriting-rionlyu-in-blood")? < home.body.find("/posts/acknowledgement-durability-boundary")?
         let newest = home.body.find("/posts/acknowledgement-durability-boundary")?
         let middle = home.body.find("/posts/debug-kubernetes-job-never-starts")?
@@ -52,6 +52,25 @@ test "projects, contact shell and noindex not-found have independent chrome" {
         assert missing.contains("<h1 class=\"page-title\">Nothing here.</h1>")
         assert missing.contains("<a href=\"/\">Return to writing</a>")
         assert !missing.contains("aria-current=")
+    }
+}
+
+test "Soft Tissue loads only its own player, with fingerprinted local media" {
+    provide { std.sys.Host } {
+        let pages = load_pages("https://example.test/")
+        let manifest: Map<str, str> = std.json.decode(std.sys.Fs.read_text("web/assets/dist/manifest.json")?)?
+        let blot = rendered_page(pages, "/blot")?.body
+        let home = rendered_page(pages, "/")?.body
+        assert blot.contains("<title>Soft Tissue — Beniamin Kmieć</title>")
+        assert blot.contains("<link rel=\"canonical\" href=\"https://example.test/blot\">")
+        assert blot.contains("content=\"https://example.test/assets/${manifest.get("blot.jpg")?}\"")
+        assert !blot.contains("/assets/site.") && !blot.contains("/assets/titles.")
+        for key in ["blot.css", "blot.js", "tissue.wasm", "voices.mp3", "glass.mp3",
+                    "marrow.webp", "muscle.webp", "veil.webp", "roman.woff2", "italic.woff2"] {
+            let path = "/assets/${manifest.get(key)?}"
+            assert blot.contains(path)
+            assert !home.contains(path)
+        }
     }
 }
 
@@ -100,11 +119,12 @@ test "RSS sitemap robots and snapshot paths use the configured origin" {
         assert feed.body.contains("<atom:link href=\"https://example.test/rss.xml\" rel=\"self\" type=\"application/rss+xml\"")
         assert feed.body.contains("<pubDate>Wed, 22 Jul 2026 00:00:00 +0000</pubDate>")
         assert feed.body.contains("<guid isPermaLink=\"true\">https://example.test/posts/acknowledgement-durability-boundary</guid>")
-        assert feed.body.split("<item>").len() == pages.len() - 6
+        assert feed.body.split("<item>").len() == page_posts()?.len() + 1
         let sitemap = rendered_page(pages, "/sitemap.xml")?
         assert sitemap.mime == "application/xml; charset=utf-8"
         assert sitemap.body.contains("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
         assert sitemap.body.contains("<loc>https://example.test/contact</loc>")
+        assert sitemap.body.contains("<loc>https://example.test/blot</loc>")
         assert sitemap.body.contains("<lastmod>2026-07-08</lastmod>")
         assert !sitemap.body.contains("/404") && sitemap.body.split("<loc>").len() == pages.len() - 3
         let robots = rendered_page(pages, "/robots.txt")?
@@ -199,7 +219,7 @@ test "unknown or unsafe site fields, bad asset references, or any invalid post r
     let post = fixture_post("one", "2025-01-01", "")
     provide { std.sys.MemFs } {
         assert load_pages("https://example.test").is_empty()
-        assert fixture_snapshot(site, manifest, post)?.len() == 8
+        assert fixture_snapshot(site, manifest, post)?.len() == 9
         for bad in [
             site.replace("name: spoold", "name: KUBE-JOB-DOCTOR"),
             site.replace("name: spoold", "name: ''"),

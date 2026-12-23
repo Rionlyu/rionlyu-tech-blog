@@ -6,7 +6,7 @@
   "scripts": {
     "test:e2e": "E2E_TELEMETRY_DISABLED=1 e2e run",
     "build:assets": "node tools/build-assets.mjs",
-    "check:assets": "node tools/check-assets.mjs"
+    "check:assets": "node tools/check-assets.mjs && node tools/test-tissue.mjs"
   },
   "dependencies": {
     "@chenglou/pretext": "0.0.8",

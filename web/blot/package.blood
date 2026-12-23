@@ -1,0 +1,10 @@
+Package {
+    name: "tissue"
+    toolchain: "0.0.19"
+    caps: [.Fs]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: .Some { value: Ffi { symbols: ["tissue_*"] } }
+}

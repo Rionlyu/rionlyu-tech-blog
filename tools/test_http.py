@@ -54,12 +54,18 @@ def request(path, status=200, headers=None, form=None):
 
 
 def check_pages():
-    _, home = request('/')
+    headers, home = request('/')
+    assert 'wasm-unsafe-eval' not in headers['content-security-policy']
+    headers, blot = request('/blot')
+    assert "script-src 'self' 'wasm-unsafe-eval'" in headers['content-security-policy']
+    assert "microphone=()" in headers['permissions-policy']
+    assert b'/blot' in blot and b'Soft Tissue' in blot
     rss = ET.fromstring(request('/rss.xml')[1])
     urls = [node.text for node in rss.findall('channel/item/link')]
     sitemap = ET.fromstring(request('/sitemap.xml')[1])
     locations = {n.text for n in sitemap.findall('{*}url/{*}loc')}
     assert set(urls) <= locations
+    assert 'http://localhost:8080/blot' in locations
     assert 'http://localhost:8080/posts/rewriting-rionlyu-in-blood' in urls
     assert b'Sitemap: http://localhost:8080/sitemap.xml' in request('/robots.txt')[1]
     assert b'Nothing here.' in request('/missing', 404)[1]
@@ -79,7 +85,15 @@ def check_pages():
     for name in json.loads((dist / 'manifest.json').read_text()).values():
         h, body = request('/assets/' + name, headers={'Accept-Encoding': 'gzip'})
         assert 'immutable' in h['cache-control']
-        assert gzip.decompress(body) == (dist / name).read_bytes()
+        data = (dist / name).read_bytes()
+        if name.endswith(('.webp', '.mp3', '.woff2', '.jpg')):
+            assert 'content-encoding' not in h and body == data
+        else:
+            assert gzip.decompress(body) == data
+        if name.endswith('.wasm'):
+            assert h['content-type'] == 'application/wasm' and data.startswith(b'\0asm')
+        if name.endswith('.mp3'):
+            assert h['content-type'] == 'audio/mpeg'
     print('Public pages, feeds, JSON-LD/CSP, conditional requests and assets passed')
 
 
