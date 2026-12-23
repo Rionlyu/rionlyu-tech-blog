@@ -16,7 +16,7 @@
     "@e2e-dev/web": "0.17.2",
     "e2e": "0.26.1",
     "esbuild": "0.28.1",
-    "pako": "3.0.1"
+    "pako": "3.0.3"
   },
   "allowScripts": {
     "esbuild@0.28.1": true
