@@ -22,6 +22,7 @@ pub fn load_pages(origin: str) -> Vec<Page> needs { std.sys.Fs } {
     let pages: Vec<Page> = []
     pages.push(page_html(site, "/", "home", page_home(site, posts)))
     pages.push(page_html(site, "/projects", "projects", page_projects(site)))
+    pages.push(page_blot(site))
     let contact = """
         <div class="contact-page shell" data-duck-icon="${page_asset(site, "duck-icon.svg")}">
           %%FORM%%

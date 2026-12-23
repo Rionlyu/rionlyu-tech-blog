@@ -1,9 +1,9 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { gzip } from "pako";
-import { digest, validateDuck } from "./check-assets.mjs";
+import { compressible, digest, media, validateDuck } from "./check-assets.mjs";
 
 const root = process.cwd();
 const sourceDirectory = path.join(root, "web/assets/src");
@@ -17,12 +17,14 @@ async function emit(logicalName, content) {
   const extension = path.extname(logicalName);
   const base = path.basename(logicalName, extension);
   const fileName = `${base}.${digest(content)}${extension}`;
-  const compressed = gzip(content, { level: 9 });
-  // RFC 1952 reserves 255 for an unknown OS. Normalizing that metadata keeps
-  // the pure-JavaScript compressed output identical on every build host.
-  compressed[9] = 255;
   await writeFile(path.join(outputDirectory, fileName), content);
-  await writeFile(path.join(outputDirectory, `${fileName}.gz`), compressed);
+  if (compressible(logicalName)) {
+    const compressed = gzip(content, { level: 9 });
+    // RFC 1952 reserves 255 for an unknown OS. Normalizing that metadata keeps
+    // the pure-JavaScript compressed output identical on every build host.
+    compressed[9] = 255;
+    await writeFile(path.join(outputDirectory, `${fileName}.gz`), compressed);
+  }
   manifest[logicalName] = fileName;
 }
 
@@ -56,6 +58,12 @@ const duck = await readFile(path.join(sourceDirectory, "duck-icon.svg"));
 validateDuck(duck.toString("utf8"));
 await emit("duck-icon.svg", duck);
 await emit("favicon.svg", await readFile(path.join(sourceDirectory, "favicon.svg")));
+
+for (const name of media) await emit(name, await readFile(path.join(sourceDirectory, name)));
+const blot = await readFile(path.join(sourceDirectory, "blot.css"), "utf8");
+const css = blot.replace(/url\((roman|italic)\.woff2\)/g, (_, face) => `url(${manifest[`${face}.woff2`]})`);
+await emit("blot.css", (await transform(css, { loader: "css", minify: true, target: "es2022" })).code);
+await bundleScript("blot.js", "blot.js");
 
 const sortedManifest = Object.fromEntries(Object.entries(manifest).sort(([left], [right]) => left.localeCompare(right)));
 await writeFile(path.join(outputDirectory, "manifest.json"), `${JSON.stringify(sortedManifest, null, 2)}\n`);

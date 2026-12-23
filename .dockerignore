@@ -10,6 +10,8 @@ node_modules
 .e2e
 *.log
 .DS_Store
-.blood/
+**/.blood/
+web/blot
+web/assets/src
 /blog
 *.o

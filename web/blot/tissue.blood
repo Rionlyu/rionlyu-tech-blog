@@ -1,0 +1,163 @@
+namespace tissue
+
+/// Square cloth in normalized canvas coordinates, pinned along its four edges.
+/// The browser owns one contiguous buffer. Four meters, then dx, dy, vx, vy
+/// per point; the first two lanes of each point double as a GPU attribute.
+priv const SIDE: u64 = 33
+priv const ROW: u64 = 4 * SIDE
+priv const SIZE: u64 = 4 + SIDE * ROW
+
+priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = audio.clamp_f32((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Short time energy moves the ribs; high frequencies excite the finer strands.
+/// Measure the played signal, including any sound made by the visitor.
+priv fn follow(mut state: [f32], samples: [f32], dt: f32) {
+    let energy: f32 = 0.0
+    let air: f32 = 0.0
+    let prev: f32 = 0.0
+    for sample in samples {
+        let diff = sample - prev
+        energy += sample * sample
+        air += diff * diff
+        prev = sample
+    }
+    let n = std.num.max(1, samples.len()).to_f32()
+    let sound = smooth(0.006, 0.16, std.f32.sqrt(energy / n))
+    let hiss = smooth(0.001, 0.035, std.f32.sqrt(air / n))
+    let speed: f32 = if sound > state[0] { 24.0 } else { 6.0 }
+    state[0] += (sound - state[0]) * (1.0 - audio.fast_exp(-speed * dt))
+    state[1] += (hiss - state[1]) * (1.0 - audio.fast_exp(-15.0 * dt))
+}
+
+priv fn velocity(grid: [f32], i: u64, goal: f32, dt: f32) -> f32 {
+    let laplace = grid[i - ROW] + grid[i + ROW] + grid[i - 4] + grid[i + 4] - 4.0 * grid[i]
+    let force = 115.0 * (goal - grid[i]) + 180.0 * laplace
+    (grid[i + 2] + dt * force) / (1.0 + dt * 10.0)
+}
+
+@export("tissue_frame")
+pub fn frame(
+    mut grid: [f32], samples: [f32], elapsed: f64, seconds: f32, score: f32,
+    hand_x: f32, hand_y: f32, pull_x: f32, pull_y: f32, contact: f32,
+) {
+    if grid.len() != SIZE { return }
+    let dt = audio.clamp_f32(seconds, 0.0, 0.033)
+    let clock = ui.canvas.Time { now_ns: (elapsed * 1.0e9).to_u64() }
+    let slow = clock.cycle(7_500_000_000)
+    let tide = clock.cycle(12_800_000_000)
+    let beat = clock.cycle(1_460_000_000)
+    let unrest = smooth(17.0, 39.0, score) * (1.0 - smooth(39.2, 40.2, score))
+    let hold = audio.clamp_f32(contact, 0.0, 1.0)
+    let tired = smooth(54.0, 71.8, score) * (1.0 - 0.72 * hold)
+    let breath = audio.fast_sin01(slow) * (1.0 - 0.77 * tired)
+    let pulse = std.num.max(0.0, audio.fast_sin01(beat * 2.0)) * (1.0 - beat)
+    follow(mut grid, samples, dt)
+    grid[2] = breath
+    grid[3] = unrest
+    let voice = grid[0]
+    let texture = grid[1]
+    let heart = ui.canvas.Pt.new(0.5, 0.49)
+    let hand = ui.canvas.Pt.new(hand_x, hand_y)
+    let expand = breath * 0.036 + pulse * 0.023 + voice * 0.036 - 0.21 * tired
+    let gust = audio.fast_sin01(tide) * 0.026
+    let last = SIDE - 1
+    for y in 1..last {
+        for x in 1..last {
+            let i = 4 + y * ROW + x * 4
+            let u = x.to_f32() / last.to_f32()
+            let v = y.to_f32() / last.to_f32()
+            let p = ui.canvas.Pt.new(u, v)
+            let r = p.dist(heart)
+            let mask = 1.0 - smooth(0.33, 0.5, r)
+            let ripple = audio.fast_sin01(slow - r * 2.05 + u * 0.51)
+            let drift = audio.fast_sin01(tide + v * 1.74 - u * 0.46)
+            let tremor = audio.fast_sin01(beat * 5.0 + r * 4.0 + u * 2.0)
+            let twist = gust + 0.041 * ripple + unrest * (0.13 * drift + texture * tremor * 0.047)
+            let q = p.scale(heart, 1.0 + expand + 0.039 * drift, 1.0 + expand * 0.71 - ripple * 0.033)
+                .rotate(heart, twist)
+            // Pull locally towards the original point of contact. The two
+            // opposite walls separate on vowels and close over the last line.
+            let side = smooth(0.435, 0.565, u) * 2.0 - 1.0
+            let gap = (1.0 - smooth(0.085, 0.275, r)) * side
+            let throat = gap * (voice * 0.019 + 0.065 * unrest - tired * 0.029)
+            let near = 1.0 - smooth(0.0, 0.225 + 0.09 * hold, p.dist(hand))
+            let force = near * (0.12 + hold * 0.53)
+            let dx = q.x - u + throat + (hand_x - u + pull_x) * force
+            let dy = q.y - v + (hand_y - v + pull_y) * force + 0.009 * texture * tremor
+            grid[i + 2] = velocity(grid, i, dx * mask, dt)
+            grid[i + 3] = velocity(grid, i + 1, dy * mask, dt)
+        }
+    }
+    // Integrate in a second pass so no spring reads a partially advanced row.
+    for j in 0..(SIDE * SIDE) {
+        let i = 4 + j * 4
+        grid[i] += grid[i + 2] * dt
+        grid[i + 1] += grid[i + 3] * dt
+    }
+}
+
+/// Twelve bundles of six fine threads. Their roots are moving points on the
+/// cloth. A shared bend keeps the paths in each bundle close to one another.
+/// Each instance sent to WebGL is three points, arc length and phase.
+@export("tissue_threads")
+pub fn threads(mut out: [f32], grid: [f32], elapsed: f64, hand_x: f32, hand_y: f32) {
+    if grid.len() != SIZE || out.len() != 72 * 8 { return }
+    let clock = ui.canvas.Time { now_ns: (elapsed * 1.0e9).to_u64() }
+    let slow = clock.cycle(6_750_000_000)
+    let touch = ui.canvas.Pt.new(hand_x, hand_y)
+    let phase = clock.cycle(1_810_000_000)
+    let points = [10u64, 10, 15, 8, 20, 9, 23, 12, 24, 16, 20, 19, 17, 22, 14, 21, 12, 17, 8, 16, 12, 13, 18, 15]
+    for k: u64 in 0..12 {
+        let x = points[k * 2]
+        let y = points[k * 2 + 1]
+        let i = 4 + y * ROW + x * 4
+        let root = ui.canvas.Pt.new(x.to_f32() / 32.0 + grid[i], y.to_f32() / 32.0 + grid[i + 1])
+        let angle = k.to_f32() * 0.38197
+        let curl = audio.fast_sin01(angle + slow) * 0.086
+        let arc = root.mid(touch).rotate(root, curl * 5.0).translate(curl * 0.3, 0.025 + curl)
+        for strand: u64 in 0..6 {
+            let j = (k * 6 + strand) * 8
+            let seed = angle + strand.to_f32() * 0.569
+            let offset = audio.fast_sin01(seed + slow)
+            let cross = audio.fast_sin01(2.0 * seed - slow)
+            let a = root.translate(offset * 0.015, cross * 0.028)
+            let b = arc.translate(cross * 0.032, offset * 0.017)
+            let c = touch.translate(cross * 0.013, -offset * 0.013)
+            out[j] = a.x
+            out[j + 1] = a.y
+            out[j + 2] = b.x
+            out[j + 3] = b.y
+            out[j + 4] = c.x
+            out[j + 5] = c.y
+            out[j + 6] = ui.canvas.quad_len(a, b, c)
+            out[j + 7] = audio.wrap01(phase + angle + offset * 0.06)
+        }
+    }
+}
+
+/// A wordless response to touch. Filter a periodic glottal source with
+/// Blood's vocal-tract resonators. Run one cycle first to settle the filter
+/// so the host can loop the resulting four-second buffer indefinitely.
+@export("tissue_hum")
+pub fn hum(mut out: [f32]) {
+    let n = out.len()
+    if n == 0 { return }
+    let throat = audio.FormantFilter.new(.U)
+    for pass in 0..2 {
+        for i in 0..n {
+            let t = i.to_f32() / n.to_f32()
+            if i % 128 == 0 {
+                throat.set_morph(.U, .O, 0.5 - 0.46 * audio.fast_sin01(t))
+            }
+            let ph = t * 440.0 + 0.13 * audio.fast_sin01(t * 3.0)
+            let fundamental = audio.fast_sin01(ph)
+            let source = fundamental + 0.41 * audio.fast_sin01(2.0 * ph) + 0.27 * audio.fast_sin01(3.0 * ph)
+                + 0.11 * audio.fast_sin01(4.0 * ph) + 0.04 * audio.fast_sin01(8.0 * ph)
+            let sound = throat.step(source)
+            if pass == 1 { out[i] = sound * 0.65 + fundamental * 0.078 }
+        }
+    }
+}

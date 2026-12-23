@@ -10,3 +10,13 @@ The celebration uses Google’s full-color Noto Emoji duck (Unicode U+1F986).
 - License text: `LICENSES/Apache-2.0.txt`
 
 The SVG artwork is distributed unchanged. The celebration renders its exact alpha silhouette as a monochrome CSS mask in the site’s text color.
+
+## Soft Tissue
+
+- Instrument Serif Regular and Italic, Latin WOFF2 from Google Fonts.
+  Copyright 2022 The Instrument Serif Project Authors. See `LICENSES/Instrument-Serif-OFL.txt`.
+- The WebAssembly module includes Blood 0.0.19 runtime, UI and audio code.
+  Copyright 2026 Anomaly. See `LICENSES/Blood-MIT.txt`.
+- The spoken parts of the original score were synthesized offline with
+  [Qwen3-TTS VoiceDesign](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit).
+  No model weights or recordings of real speakers are distributed.

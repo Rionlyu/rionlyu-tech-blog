@@ -18,7 +18,7 @@ test "a cached reply revalidates the selected representation" {
 
 test "web pages have a restrictive policy; only the declared script hash is allowed" {
     provide { Native } {
-        let page = secure_headers(http.Response.text(200, "ok"), true, "abc=")
+        let page = secure_headers(http.Response.text(200, "ok"), true, "abc=", false)
         assert (page.header("Content-Security-Policy") ?? "").contains("script-src 'self' 'sha256-abc='")
         assert page.header("Strict-Transport-Security").is_some()
         assert (page.header("X-Frame-Options") ?? "") == "DENY"

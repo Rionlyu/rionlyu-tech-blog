@@ -1,8 +1,9 @@
 namespace blog
 
-priv fn secure_headers(move result: http.Response, production: bool, hash: str) -> http.Response needs { Native } {
+priv fn secure_headers(move result: http.Response, production: bool, hash: str, wasm: bool) -> http.Response needs { Native } {
     let csp = "default-src 'self'; base-uri 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'"
     if !hash.is_empty() { csp.push(" 'sha256-$hash'") }
+    if wasm { csp.push(" 'wasm-unsafe-eval'") }
     csp.push("; style-src 'self' 'unsafe-inline'")
     if production {
         csp.push("; upgrade-insecure-requests")
@@ -38,7 +39,7 @@ priv fn serve_file(file: FileReply, gzip: bool, previous: str) -> http.Response 
 }
 
 priv fn private_reply(move result: http.Response, prod: bool) -> http.Response needs { Native } {
-    secure_headers(result.with_header("Cache-Control", "no-store"), prod, "")
+    secure_headers(result.with_header("Cache-Control", "no-store"), prod, "", false)
 }
 
 priv fn form_response(result: ContactResult, fragment: bool, shell: str) -> http.Response {

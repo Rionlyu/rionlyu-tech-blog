@@ -27,7 +27,7 @@ WORKDIR /srv
 COPY --from=build /usr/local/bin/blog /usr/local/bin/blog
 COPY --from=build /src/content ./content
 COPY --from=build /src/web/assets/dist ./web/assets/dist
-COPY LICENSE THIRD_PARTY_NOTICES.md LICENSES/Apache-2.0.txt /usr/share/doc/rionlyu-blog/
+COPY LICENSE THIRD_PARTY_NOTICES.md LICENSES/*.txt /usr/share/doc/rionlyu-blog/
 USER 65532:65532
 EXPOSE 8080
 ENV PORT=8080
