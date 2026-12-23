@@ -53,9 +53,9 @@ em { font-weight: inherit }
 ::selection { color: #140f0f; background: #f8b8aa }
 
 #room {
-  --cx: 66.5%;
-  --cy: 50%;
-  --size: min(69vw, 111vh);
+  --cx: 67.5%;
+  --cy: 52%;
+  --size: min(63.5vw, 99vh);
   position: relative;
   width: 100%;
   height: 100vh;
@@ -148,10 +148,11 @@ canvas { mix-blend-mode: screen; pointer-events: none }
 #contact {
   pointer-events: none;
   position: absolute;
-  width: 37px;
-  height: 37px;
+  width: 8px;
+  height: 8px;
   transform: translate(-50%,-50%) scale(.6);
-  border: 1px solid #ffe4cd9e;
+  background: #fff6e8;
+  box-shadow: 0 0 11px 3px #ffebc9cc, 0 0 31px 14px #ff907a99;
   border-radius: 50%;
   opacity: 0;
   transition: opacity .32s, transform .6s var(--curve);
@@ -216,7 +217,7 @@ footer, #transport {
 body:not([data-scene=cover]) #room {
   --cx: 50%;
   --cy: 44%;
-  --size: min(92vw, 93vh);
+  --size: min(88vw, 87.5vh);
 }
 body:not([data-scene=cover]) #cover {
   opacity: 0;
@@ -290,7 +291,8 @@ footer[inert], #transport[inert] { opacity: 0 }
   top: var(--cy);
   transform: translate(-50%,-50%);
   padding: 18px 24px;
-  background: radial-gradient(ellipse, #1d0505aa, transparent 70%);
+  text-shadow: 0 1px 3px #280c09, 0 0 10px #180403, 0 0 16px #180403;
+  background: radial-gradient(ellipse, #1d0505c4, transparent 71%);
   font-size: 14px;
   opacity: 0;
   transition: opacity .8s;
@@ -321,7 +323,7 @@ dialog p { color: #d3c3b9; margin-top: 1.2em; text-wrap: pretty }
 }
 @media (max-aspect-ratio: 1/1) {
   :root { --top: max(14px, 2.4svh); --edge: 6vw }
-  #room { min-height: 540px; --cx: 50%; --cy: 35.25%; --size: min(123vw, 63svh) }
+  #room { min-height: 540px; --cx: 50%; --cy: 35.25%; --size: min(109vw, 58svh) }
   header, footer { font-size: 12px }
   .mark { width: 38px; height: 25px }
   .options { gap: 24px }
@@ -334,7 +336,7 @@ dialog p { color: #d3c3b9; margin-top: 1.2em; text-wrap: pretty }
   .duration { font-size: 11px; gap: 13px }
   .listening { gap: 7px }
   .listening svg { width: 15px }
-  body:not([data-scene=cover]) #room { --cy: 43%; --size: min(125vw, 82svh) }
+  body:not([data-scene=cover]) #room { --cy: 43%; --size: min(109vw, 74svh) }
   body:not([data-scene=cover]) #cover { transform: translateY(28%) }
   #transport { gap: 8px }
   #caption { bottom: max(16%, 92px); width: 87%; font-size: clamp(26px, 5.2vw, 36px) }
@@ -366,7 +368,7 @@ dialog p { color: #d3c3b9; margin-top: 1.2em; text-wrap: pretty }
   #caption { bottom: 16% }
 }
 @media (max-width: 700px) and (aspect-ratio > 1/1) {
-  #room { --cx: 70%; --size: min(64vw, 111vh) }
+  #room { --cx: 70%; --size: min(61vw, 98vh) }
   #cover { left: 7% }
   .duration { display: none }
   #cover p { font-size: min(4.2vw, 22px) }

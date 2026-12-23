@@ -12,7 +12,7 @@ priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Short time energy moves the ribs; high frequencies excite the finer strands.
+/// Short time energy bends the stems; high frequencies excite the finer strands.
 /// Measure the played signal, including any sound made by the visitor.
 priv fn follow(mut state: [f32], samples: [f32], dt: f32) {
     let energy: f32 = 0.0
@@ -59,10 +59,15 @@ pub fn frame(
     grid[3] = unrest
     let voice = grid[0]
     let texture = grid[1]
-    let heart = ui.canvas.Pt.new(0.5, 0.49)
+    let heart = ui.canvas.Pt.new(0.49, 0.49)
     let hand = ui.canvas.Pt.new(hand_x, hand_y)
+    // Let long drags keep drawing out the fine threads while the body itself
+    // resists. Limit the length in both axes together, including diagonal pulls.
+    let reach_sq = pull_x * pull_x + pull_y * pull_y
+    let tension = 0.61 * hold / (1.0 + 5.2 * reach_sq)
     let expand = breath * 0.036 + pulse * 0.023 + voice * 0.036 - 0.21 * tired
     let gust = audio.fast_sin01(tide) * 0.026
+    let gather = 0.105 + 0.13 * hold
     let last = SIDE - 1
     for y in 1..last {
         for x in 1..last {
@@ -75,20 +80,21 @@ pub fn frame(
             let ripple = audio.fast_sin01(slow - r * 2.05 + u * 0.51)
             let drift = audio.fast_sin01(tide + v * 1.74 - u * 0.46)
             let tremor = audio.fast_sin01(beat * 5.0 + r * 4.0 + u * 2.0)
-            let twist = gust + 0.041 * ripple + unrest * (0.13 * drift + texture * tremor * 0.047)
+            let twist = gust + 0.041 * ripple + unrest * (0.088 * drift + texture * tremor * 0.021)
             let q = p.scale(heart, 1.0 + expand + 0.039 * drift, 1.0 + expand * 0.71 - ripple * 0.033)
                 .rotate(heart, twist)
-            // Pull locally towards the original point of contact. The two
-            // opposite walls separate on vowels and close over the last line.
-            let side = smooth(0.435, 0.565, u) * 2.0 - 1.0
-            let gap = (1.0 - smooth(0.085, 0.275, r)) * side
-            let throat = gap * (voice * 0.019 + 0.065 * unrest - tired * 0.029)
-            let near = 1.0 - smooth(0.0, 0.225 + 0.09 * hold, p.dist(hand))
-            let force = near * (0.12 + hold * 0.53)
-            let dx = q.x - u + throat + (hand_x - u + pull_x) * force
-            let dy = q.y - v + (hand_y - v + pull_y) * force + 0.009 * texture * tremor
-            grid[i + 2] = velocity(grid, i, dx * mask, dt)
-            grid[i + 3] = velocity(grid, i + 1, dy * mask, dt)
+            // A transverse wave runs along the shared stem, from lower left
+            // to upper right. Neighboring fibers carry each syllable together.
+            let along = (u - 0.49) * 0.83 - (v - 0.49) * 0.56
+            let bend = audio.fast_sin01(beat - 1.45 * along) * (0.013 * voice + 0.021 * unrest)
+            let dx = q.x - u + 0.56 * bend
+            let dy = q.y - v + 0.83 * bend + 0.005 * texture * tremor
+            let near = 1.0 - smooth(0.0, 0.225 + 0.145 * hold, p.dist(hand))
+            let grip = near * (1.0 - smooth(0.105, 0.5, r))
+            let drag_x = grip * ((hand_x - u) * gather + pull_x * tension)
+            let drag_y = grip * ((hand_y - v) * gather + pull_y * tension)
+            grid[i + 2] = velocity(grid, i, dx * mask + drag_x, dt)
+            grid[i + 3] = velocity(grid, i + 1, dy * mask + drag_y, dt)
         }
     }
     // Integrate in a second pass so no spring reads a partially advanced row.
@@ -109,7 +115,7 @@ pub fn threads(mut out: [f32], grid: [f32], elapsed: f64, hand_x: f32, hand_y: f
     let slow = clock.cycle(6_750_000_000)
     let touch = ui.canvas.Pt.new(hand_x, hand_y)
     let phase = clock.cycle(1_810_000_000)
-    let points = [10u64, 10, 15, 8, 20, 9, 23, 12, 24, 16, 20, 19, 17, 22, 14, 21, 12, 17, 8, 16, 12, 13, 18, 15]
+    let points = [10u64, 10, 13, 12, 16, 8, 16, 14, 20, 11, 23, 14, 21, 16, 22, 20, 14, 18, 13, 22, 9, 20, 18, 15]
     for k: u64 in 0..12 {
         let x = points[k * 2]
         let y = points[k * 2 + 1]

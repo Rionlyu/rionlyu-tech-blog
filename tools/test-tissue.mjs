@@ -36,4 +36,29 @@ for (let i = 0; i < SIDE * SIDE; i++) {
     assert(vertices.subarray(i * 4, i * 4 + 4).every(n => n === 0), "unpinned edge");
   }
 }
-console.log("Soft Tissue: vocal loop, signal response, touch, release and pinned edges passed");
+
+// As the voices overlap, the two neighbors of the stem should travel together.
+const spacing = 1 / (SIDE - 1);
+for (let frame = 0; frame < 120; frame++) {
+  body.step(6 + frame / 60, 1 / 60, 38, released, signal);
+  const width = 2 * spacing + vertices[center + 4] - vertices[center - 4];
+  assert(width > spacing && width < 3 * spacing, "central fibers split or collapsed");
+}
+
+// Match the triangle order in light.js. A negative signed area means the
+// mesh has folded over, a risk with a long drag against the pinned edges.
+const u = i => (i % SIDE) * spacing + vertices[4 * i];
+const v = i => Math.floor(i / SIDE) * spacing + vertices[4 * i + 1];
+const area = (a, b, c) => (u(b) - u(a)) * (v(c) - v(a)) - (u(c) - u(a)) * (v(b) - v(a));
+for (let frame = 0; frame < 180; frame++) {
+  const dx = .27 * Math.cos(frame / 15), dy = .27 * Math.sin(frame / 15);
+  const sweep = { x: .66, y: .53, dx, dy, tipX: .66 + dx, tipY: .53 + dy, pressure: 1 };
+  body.step(8 + frame / 60, 1 / 60, 38, sweep, signal);
+  for (let y = 0; y < SIDE - 1; y++) {
+    for (let x = 0; x < SIDE - 1; x++) {
+      const i = y * SIDE + x;
+      assert(area(i, i + 1, i + SIDE) > 0 && area(i + SIDE, i + 1, i + SIDE + 1) > 0, "folded mesh");
+    }
+  }
+}
+console.log("Soft Tissue: vocal loop, signal response, touch, release, pinned edges and mesh strain passed");

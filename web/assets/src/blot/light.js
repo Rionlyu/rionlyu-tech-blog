@@ -8,9 +8,10 @@ layout(location = 1) in vec2 displacement;
 uniform vec4 meters;
 uniform vec3 clock;
 out vec2 core;
-out vec2 wall;
+out vec2 stem;
 out vec2 membrane;
 out float light;
+out float fade;
 mat2 turn(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 void main() {
   float t = clock.x, score = clock.y, hold = clock.z;
@@ -21,13 +22,18 @@ void main() {
   float wave = cos(t*.48 - 5.*p.x + 3.*p.y);
   float striation = sin(27.*radius + 12.*p.y - t*1.67);
   float angle = .18 + .034*sin(t*.4) + strain*.08*wave;
-  vec2 bend = vec2(wave, swell)*(.009 + .025*strain) + displacement*.38;
+  vec2 bend = vec2(wave, swell)*(.007 + .017*strain) + displacement*.22;
   vec2 back = turn(-angle + .065*swell) * (p + bend);
   core = back*(1. - .096*voice - .08*hold + .061*breath) + .5;
-  wall = turn(-angle) * p + .5;
+  stem = turn(-angle) * p + .5;
   membrane = turn(-angle - .033*wave)*(p - bend) + .5;
   membrane += .009 * sin(18.*p.yx + t*1.7) * (air + .72*strain);
-  light = .98 + .098*swell + .072*wave + .07*striation + .22*voice;
+  // Carry light along the same diagonal as the bend in the Blood mesh.
+  float along = dot(p, vec2(.83, -.56));
+  float crest = .5 + .5*sin(6.283185*(t/1.46 - 1.45*along));
+  light = .94 + .079*swell + .065*wave + .06*striation + (.08 + .19*crest)*voice;
+  // The deepest layer swells past the pinned border on the loudest notes.
+  fade = 1. - smoothstep(.405, .496, max(abs(p.x), abs(p.y)));
   float rise = .009*breath * (1.-smoothstep(.38,.5,radius));
   float closing = smoothstep(66.,72.,score) * (1.-smoothstep(.38,.5,radius)) * (1.-hold);
   vec2 pos = p + displacement + vec2(.003*wave, rise + .038*closing);
@@ -40,26 +46,27 @@ uniform sampler2D marrow, muscle, veil;
 uniform vec4 meters;
 uniform vec3 clock;
 in vec2 core;
-in vec2 wall;
+in vec2 stem;
 in vec2 membrane;
 in float light;
+in float fade;
 out vec4 outColor;
 void main() {
   float fear = meters.w;
   float still = smoothstep(39.1,39.94,clock.y) * (1. - smoothstep(40.9,42.9,clock.y));
   float spent = smoothstep(52.,71.,clock.y) * (1. - .89*clock.z);
   vec3 red = texture(marrow, core).rgb;
-  vec3 flesh = texture(muscle, wall).rgb;
+  vec3 flesh = texture(muscle, stem).rgb;
   vec3 silk = texture(veil, membrane).rgb;
-  red *= .88 + meters.x*.5 + fear*.15;
-  flesh *= light * vec3(1.,.98,.97);
-  silk *= light * (1.01 + .26 * meters.y);
+  red *= .69 + meters.x*.45 + fear*.32;
+  flesh *= light * vec3(.91,1.08,1.11);
+  silk *= light * (1.04 + .23 * meters.y);
   vec3 color = 1. - (1.-min(red,1.))*(1.-min(flesh,1.))*(1.-min(silk,1.));
   // Keep the finest filaments almost white as the underlying tissue bruises.
-  float bruise = fear * (1. - .72*smoothstep(.35,1.,silk.g));
+  float bruise = fear * (1. - .73*smoothstep(.26,.9,silk.g));
   color *= vec3(1.02 - .13*bruise,1. - bruise*.83,1. - bruise*.67);
   color = mix(color, vec3(dot(color,vec3(.39,.46,.15)))*vec3(.76,.80,.91), .81*spent);
-  color *= (1. - still*.86) * (1.-spent*.46);
+  color *= fade * (1. - still*.86) * (1.-spent*.46);
   outColor = vec4(color,1.);
 }`;
 
